@@ -1,0 +1,181 @@
+import asyncio
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from app.main import app
+from app.schemas import WorkflowDefinition, WorkflowCreate
+from app.execution_queue import get_execution_queue
+from app.execution_worker import run_in_sandbox
+from app.supabase_client import supabase_request
+from worker.runner import run_workflow
+
+
+def test_workflow_rejects_connections_to_missing_nodes() -> None:
+    with pytest.raises(ValidationError, match="Every connection must reference an existing node"):
+        WorkflowDefinition.model_validate({
+            "nodes": [],
+            "connections": [{"source": str(uuid4()), "target": str(uuid4())}],
+        })
+
+
+def test_workflow_rejects_raw_credentials_in_node_config() -> None:
+    with pytest.raises(ValidationError, match="Store credentials in an integration connection"):
+        WorkflowDefinition.model_validate({
+            "nodes": [{
+                "id": str(uuid4()),
+                "type": "action.http",
+                "config": {"headers": {"apiKey": "should-not-be-saved"}},
+            }],
+            "connections": [],
+        })
+
+
+def test_workflow_accepts_a_connected_trigger_and_action() -> None:
+    trigger_id = uuid4()
+    action_id = uuid4()
+    definition = WorkflowDefinition.model_validate({
+        "nodes": [
+            {"id": str(trigger_id), "type": "trigger.manual", "config": {}},
+            {"id": str(action_id), "type": "action.set", "config": {"value": "hello"}},
+        ],
+        "connections": [{"source": str(trigger_id), "target": str(action_id)}],
+    })
+
+    assert len(definition.nodes) == 2
+    assert len(definition.connections) == 1
+
+
+def test_workflow_rejects_non_finite_node_positions() -> None:
+    with pytest.raises(ValidationError):
+        WorkflowDefinition.model_validate({
+            "nodes": [{"id": str(uuid4()), "type": "trigger.manual", "position_x": float("inf")}],
+            "connections": [],
+        })
+
+
+def test_workflow_name_cannot_be_blank() -> None:
+    with pytest.raises(ValidationError, match="Name must not be blank"):
+        WorkflowCreate.model_validate({"workspace_id": str(uuid4()), "name": "  "})
+
+
+def test_product_routes_require_a_bearer_token() -> None:
+    async def request_workspaces() -> httpx.Response:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.get("/workspaces")
+
+    response = asyncio.run(request_workspaces())
+
+    assert response.status_code == 401
+
+
+def test_supabase_request_fails_closed_when_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_ANON_KEY", raising=False)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(supabase_request("rest/v1/workflows", "user-token"))
+
+    assert error.value.status_code == 503
+
+
+def test_execution_queue_fails_closed_without_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REDIS_URL", "")
+
+    with pytest.raises(HTTPException) as error:
+        get_execution_queue()
+
+    assert error.value.status_code == 503
+
+
+def test_sandbox_runner_executes_manual_trigger_and_set_value() -> None:
+    trigger_id = str(uuid4())
+    action_id = str(uuid4())
+    result = run_workflow({
+        "nodes": [
+            {"id": trigger_id, "type": "trigger.manual", "config": {}},
+            {"id": action_id, "type": "action.set", "config": {"value": "ready"}},
+        ],
+        "connections": [{"source": trigger_id, "target": action_id}],
+    }, {"source": "manual"})
+
+    assert result["status"] == "succeeded"
+    assert [step["status"] for step in result["steps"]] == ["succeeded", "succeeded"]
+    assert result["steps"][0]["output"] == {"source": "manual"}
+    assert result["steps"][1]["output"] == {"value": "ready"}
+
+
+def test_sandbox_runner_fails_closed_for_unimplemented_nodes() -> None:
+    trigger_id = str(uuid4())
+    http_id = str(uuid4())
+    result = run_workflow({
+        "nodes": [
+            {"id": trigger_id, "type": "trigger.manual", "config": {}},
+            {"id": http_id, "type": "action.http", "config": {"url": "https://example.com"}},
+        ],
+        "connections": [{"source": trigger_id, "target": http_id}],
+    }, {})
+
+    assert result["status"] == "failed"
+    assert result["steps"][-1]["error"]["field"] == "type"
+
+
+def test_sandbox_runner_rejects_cycles_and_unconnected_nodes() -> None:
+    first_id = str(uuid4())
+    second_id = str(uuid4())
+    with pytest.raises(ValueError, match="cycle"):
+        run_workflow({
+            "nodes": [
+                {"id": first_id, "type": "trigger.manual", "config": {}},
+                {"id": second_id, "type": "action.set", "config": {}},
+            ],
+            "connections": [{"source": first_id, "target": second_id}, {"source": second_id, "target": first_id}],
+        }, {})
+
+    with pytest.raises(ValueError, match="connected to the manual trigger"):
+        run_workflow({
+            "nodes": [
+                {"id": first_id, "type": "trigger.manual", "config": {}},
+                {"id": second_id, "type": "action.set", "config": {}},
+            ],
+            "connections": [],
+        }, {})
+
+
+def test_docker_sandbox_has_no_network_or_mount_and_applies_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    import subprocess
+    from types import SimpleNamespace
+
+    import app.execution_worker as execution_worker
+
+    observed: dict[str, object] = {}
+    expected_result = {"status": "succeeded", "steps": [], "outputs": {}}
+
+    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        observed["command"] = command
+        observed["input"] = kwargs["input"]
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(expected_result).encode(), stderr=b"")
+
+    monkeypatch.setattr(execution_worker, "get_settings", lambda: SimpleNamespace(
+        sandbox_image="sturdy-runner:test",
+        execution_timeout_seconds=60,
+    ))
+    monkeypatch.setattr(execution_worker.subprocess, "run", fake_run)
+    result = run_in_sandbox(str(uuid4()), {"nodes": [], "connections": []}, {})
+    command = observed["command"]
+
+    assert result == expected_result
+    assert "--network=none" in command
+    assert "--read-only" in command
+    assert "--memory=256m" in command
+    assert "--cpus=0.5" in command
+    assert "--pids-limit=32" in command
+    assert "--cap-drop=ALL" in command
+    assert "--security-opt=no-new-privileges" in command
+    assert "-v" not in command
+    assert "--mount" not in command

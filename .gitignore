@@ -1,0 +1,14 @@
+__pycache__/
+.pytest_cache/
+.venv/
+backend/.venv/
+node_modules/
+.next/
+frontend/.env.local
+backend/.env
+frontend/tsconfig.tsbuildinfo
+*.py[cod]
+*.egg-info/
+.idea/
+.vercel/
+supabase/.temp/
