@@ -6,10 +6,29 @@ export type WorkflowNode = {
   position_y: number;
 };
 
+export type WorkflowConnection = {
+  source: string;
+  target: string;
+  source_handle?: string | null;
+  target_handle?: string | null;
+};
+
 export type WorkflowDefinition = {
   nodes: WorkflowNode[];
-  connections: { source: string; target: string }[];
+  connections: WorkflowConnection[];
 };
+
+export function normalizeWorkflowDefinition(definition: WorkflowDefinition | null | undefined): WorkflowDefinition {
+  const nodes = definition?.nodes ?? [];
+  return {
+    nodes: nodes.map((node, index) => ({
+      ...node,
+      position_x: Number.isFinite(node.position_x) ? node.position_x : 120 + index * 300,
+      position_y: Number.isFinite(node.position_y) ? node.position_y : 170,
+    })),
+    connections: definition?.connections ?? [],
+  };
+}
 
 export type Workspace = {
   id: string;

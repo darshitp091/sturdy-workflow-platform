@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -85,6 +85,63 @@ class WorkspaceCreate(BaseModel):
                 raise ValueError("Name must not be blank.")
             return normalized
         return value
+
+
+class IntegrationConnectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: UUID
+    provider: str = Field(min_length=1, max_length=120, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    integration_id: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class IntegrationConnectionCompleteRequest(IntegrationConnectRequest):
+    connection_id: str = Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+
+
+class BillingCheckoutRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: UUID
+    plan: Literal["standard", "pro"]
+
+
+class SupportTicketCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: UUID
+    submission_id: UUID
+    subject: str = Field(min_length=1, max_length=160)
+    category: Literal["general", "billing", "bug", "security"] = "general"
+    message: str = Field(min_length=1, max_length=10000)
+
+
+class SupportTicketMessageCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: UUID
+    body: str = Field(min_length=1, max_length=10000)
+    internal: bool = False
+
+
+class SupportTicketStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: UUID
+    status: Literal["open", "pending", "closed"]
+
+
+class SupportAIDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: UUID
+
+
+class SupportAIDraftReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: UUID
+    status: Literal["approved", "rejected"]
 
 
 class WorkflowCreate(BaseModel):

@@ -1,0 +1,341 @@
+import json
+import re
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+from fastapi import HTTPException
+
+from app.auth import AuthContext
+from app.config import get_settings
+from app.supabase_client import supabase_request
+
+EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+PHONE_PATTERN = re.compile(r"(?<!\w)(?:\+?\d[\d .()\-]{7,}\d)(?!\w)")
+BEARER_PATTERN = re.compile(r"\bBearer\s+[A-Z0-9._~+/-]+=*", re.IGNORECASE)
+SECRET_ASSIGNMENT_PATTERN = re.compile(
+    r"\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret|token|authorization)\s*[:=]\s*[^\s,;]+",
+    re.IGNORECASE,
+)
+URL_PATTERN = re.compile(r"https?://[^\s]+", re.IGNORECASE)
+SUPPORT_ROLES = {"owner", "admin", "member", "viewer"}
+SUPPORT_STAFF_ROLES = {"owner", "admin"}
+
+
+def redact_for_ai(value: str) -> str:
+    redacted = BEARER_PATTERN.sub("[REDACTED CREDENTIAL]", value)
+    redacted = SECRET_ASSIGNMENT_PATTERN.sub("[REDACTED CREDENTIAL]", redacted)
+    redacted = EMAIL_PATTERN.sub("[REDACTED EMAIL]", redacted)
+    redacted = PHONE_PATTERN.sub("[REDACTED PHONE]", redacted)
+    return URL_PATTERN.sub("[REDACTED URL]", redacted)[:2000]
+
+
+def _support_ai_ready() -> bool:
+    settings = get_settings()
+    parsed_url = urlsplit(settings.support_ai_api_url)
+    return bool(
+        settings.support_ai_enabled
+        and settings.support_ai_api_key
+        and settings.support_ai_model
+        and parsed_url.scheme == "https"
+        and parsed_url.hostname
+        and not parsed_url.username
+        and not parsed_url.password
+    )
+
+
+async def _workspace_access(context: AuthContext, workspace_id: UUID) -> tuple[dict[str, Any], str]:
+    workspaces = await supabase_request(
+        "rest/v1/workspaces",
+        context.access_token,
+        params={"select": "id,organization_id,name", "id": f"eq.{workspace_id}", "limit": "1"},
+    )
+    if not workspaces:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    workspace = workspaces[0]
+    memberships = await supabase_request(
+        "rest/v1/organization_members",
+        context.access_token,
+        params={
+            "select": "role",
+            "organization_id": f"eq.{workspace['organization_id']}",
+            "user_id": f"eq.{context.user['id']}",
+            "limit": "1",
+        },
+    )
+    if not memberships:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    role = str(memberships[0].get("role", ""))
+    if role not in SUPPORT_ROLES:
+        raise HTTPException(status_code=403, detail="This workspace role cannot access support tickets.")
+    return workspace, role
+
+
+async def list_support_tickets(context: AuthContext, workspace_id: UUID) -> dict[str, Any]:
+    workspace, role = await _workspace_access(context, workspace_id)
+    tickets = await supabase_request(
+        "rest/v1/support_tickets",
+        context.access_token,
+        params={
+            "select": "id,workspace_id,created_by,subject,category,status,priority,created_at,updated_at,last_message_at",
+            "organization_id": f"eq.{workspace['organization_id']}",
+            "workspace_id": f"eq.{workspace_id}",
+            "order": "last_message_at.desc",
+            "limit": "100",
+        },
+    )
+    return {
+        "tickets": tickets,
+        "role": role,
+        "can_manage": role in SUPPORT_STAFF_ROLES,
+        "ai_available": _support_ai_ready(),
+        "workspace_email_configured": False,
+    }
+
+
+async def create_support_ticket(
+    context: AuthContext,
+    *,
+    workspace_id: UUID,
+    submission_id: UUID,
+    subject: str,
+    category: str,
+    message: str,
+) -> dict[str, Any]:
+    _, role = await _workspace_access(context, workspace_id)
+    if role not in {"owner", "admin", "member"}:
+        raise HTTPException(status_code=403, detail="This workspace role cannot create support tickets.")
+    subject = subject.strip()
+    message = message.strip()
+    if not subject or len(subject) > 160 or not message or len(message) > 10000:
+        raise HTTPException(status_code=422, detail="Ticket subject or message is outside the allowed length.")
+    if category not in {"general", "billing", "bug", "security"}:
+        raise HTTPException(status_code=422, detail="Support category is invalid.")
+    result = await supabase_request(
+        "rest/v1/rpc/create_support_ticket",
+        context.access_token,
+        method="POST",
+        payload={
+            "p_workspace_id": str(workspace_id),
+            "p_submission_id": str(submission_id),
+            "p_subject": subject,
+            "p_category": category,
+            "p_body": message,
+        },
+    )
+    if not isinstance(result, dict) or not isinstance(result.get("ticket"), dict):
+        raise HTTPException(status_code=502, detail="The support ticket could not be saved.")
+    return result
+
+
+async def _ticket_context(
+    context: AuthContext,
+    workspace_id: UUID,
+    ticket_id: UUID,
+) -> tuple[dict[str, Any], dict[str, Any], str]:
+    workspace, role = await _workspace_access(context, workspace_id)
+    tickets = await supabase_request(
+        "rest/v1/support_tickets",
+        context.access_token,
+        params={
+            "select": "id,organization_id,workspace_id,created_by,subject,category,status,priority,created_at,updated_at,last_message_at",
+            "id": f"eq.{ticket_id}",
+            "organization_id": f"eq.{workspace['organization_id']}",
+            "workspace_id": f"eq.{workspace_id}",
+            "limit": "1",
+        },
+    )
+    if not tickets:
+        raise HTTPException(status_code=404, detail="Support ticket not found.")
+    return workspace, tickets[0], role
+
+
+async def get_support_ticket(context: AuthContext, *, workspace_id: UUID, ticket_id: UUID) -> dict[str, Any]:
+    workspace, ticket, role = await _ticket_context(context, workspace_id, ticket_id)
+    messages = await supabase_request(
+        "rest/v1/support_ticket_messages",
+        context.access_token,
+        params={
+            "select": "id,author_id,author_type,body,is_internal,delivery_status,created_at",
+            "organization_id": f"eq.{workspace['organization_id']}",
+            "ticket_id": f"eq.{ticket_id}",
+            "order": "created_at.asc",
+        },
+    )
+    drafts = []
+    if role in SUPPORT_STAFF_ROLES:
+        drafts = await supabase_request(
+            "rest/v1/support_ticket_ai_drafts",
+            context.access_token,
+            params={
+                "select": "summary,reply_draft,status,generated_at,reviewed_by,reviewed_at",
+                "organization_id": f"eq.{workspace['organization_id']}",
+                "ticket_id": f"eq.{ticket_id}",
+                "limit": "1",
+            },
+        )
+    return {
+        "ticket": ticket,
+        "messages": messages,
+        "ai_draft": drafts[0] if drafts else None,
+        "can_manage": role in SUPPORT_STAFF_ROLES,
+        "ai_available": _support_ai_ready(),
+        "workspace_email_configured": False,
+    }
+
+
+async def add_support_message(
+    context: AuthContext,
+    *,
+    workspace_id: UUID,
+    ticket_id: UUID,
+    body: str,
+    internal: bool = False,
+) -> dict[str, Any]:
+    _, _, role = await _ticket_context(context, workspace_id, ticket_id)
+    if role == "viewer" or (internal and role not in SUPPORT_STAFF_ROLES):
+        raise HTTPException(status_code=403, detail="This workspace role cannot send that message.")
+    body = body.strip()
+    if not body or len(body) > 10000:
+        raise HTTPException(status_code=422, detail="Message must contain between 1 and 10,000 characters.")
+    result = await supabase_request(
+        "rest/v1/rpc/add_support_ticket_message",
+        context.access_token,
+        method="POST",
+        payload={
+            "p_workspace_id": str(workspace_id),
+            "p_ticket_id": str(ticket_id),
+            "p_body": body,
+            "p_is_internal": internal,
+        },
+    )
+    if not isinstance(result, dict) or not result.get("id"):
+        raise HTTPException(status_code=502, detail="The message could not be saved.")
+    return {"message": result, "email_notification_sent": False}
+
+
+async def set_support_ticket_status(
+    context: AuthContext,
+    *,
+    workspace_id: UUID,
+    ticket_id: UUID,
+    status: str,
+) -> dict[str, Any]:
+    _, _, role = await _ticket_context(context, workspace_id, ticket_id)
+    if role not in SUPPORT_STAFF_ROLES:
+        raise HTTPException(status_code=403, detail="Only organization owners and admins can update ticket status.")
+    if status not in {"open", "pending", "closed"}:
+        raise HTTPException(status_code=422, detail="Ticket status is invalid.")
+    result = await supabase_request(
+        "rest/v1/rpc/set_support_ticket_status",
+        context.access_token,
+        method="POST",
+        payload={"p_workspace_id": str(workspace_id), "p_ticket_id": str(ticket_id), "p_status": status},
+    )
+    if not isinstance(result, dict) or not result.get("id"):
+        raise HTTPException(status_code=502, detail="Ticket status could not be updated.")
+    return result
+
+
+async def _generate_ai_content(messages: list[dict[str, Any]]) -> tuple[str, str]:
+    settings = get_settings()
+    if not _support_ai_ready():
+        raise HTTPException(status_code=503, detail="AI support drafts are disabled until an approved provider is configured.")
+    parsed_url = urlsplit(settings.support_ai_api_url)
+    if not parsed_url.hostname or parsed_url.hostname in {"localhost", "127.0.0.1", "::1"}:
+        raise HTTPException(status_code=503, detail="The AI support endpoint is not allowed.")
+
+    sanitized_messages = [
+        {"role": "assistant" if message.get("author_type") == "staff" else "user", "content": redact_for_ai(str(message.get("body", "")))}
+        for message in messages[-20:]
+    ]
+    if not sanitized_messages:
+        raise HTTPException(status_code=422, detail="Add a ticket message before generating an AI draft.")
+    payload = {
+        "model": settings.support_ai_model,
+        "messages": [
+            {
+                "role": "system",
+                "content": "Summarize this support conversation and draft a concise, factual reply for staff review. Never promise refunds, access, timelines, or completed work. Return only JSON with string keys summary and reply_draft.",
+            },
+            *sanitized_messages,
+        ],
+        "response_format": {"type": "json_object"},
+        "max_tokens": 500,
+        "temperature": 0.2,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as client:
+            response = await client.post(
+                f"{settings.support_ai_api_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {settings.support_ai_api_key}"},
+                json=payload,
+            )
+    except httpx.TimeoutException as error:
+        raise HTTPException(status_code=504, detail="The AI support provider timed out.") from error
+    except httpx.RequestError as error:
+        raise HTTPException(status_code=502, detail="The AI support provider is unavailable.") from error
+    if response.status_code >= 400:
+        raise HTTPException(status_code=502, detail="The AI support provider could not generate a draft.")
+    try:
+        result = response.json()
+        content = result["choices"][0]["message"]["content"]
+        draft = json.loads(content)
+    except (ValueError, KeyError, IndexError, TypeError) as error:
+        raise HTTPException(status_code=502, detail="The AI support provider returned an invalid draft.") from error
+    summary = draft.get("summary") if isinstance(draft, dict) else None
+    reply_draft = draft.get("reply_draft") if isinstance(draft, dict) else None
+    if not isinstance(summary, str) or not isinstance(reply_draft, str):
+        raise HTTPException(status_code=502, detail="The AI support provider returned an invalid draft.")
+    return summary[:2000], reply_draft[:10000]
+
+
+async def generate_support_ai_draft(
+    context: AuthContext,
+    *,
+    workspace_id: UUID,
+    ticket_id: UUID,
+) -> dict[str, Any]:
+    workspace, _, role = await _ticket_context(context, workspace_id, ticket_id)
+    if role not in SUPPORT_STAFF_ROLES:
+        raise HTTPException(status_code=403, detail="Only organization owners and admins can request AI drafts.")
+    thread = await get_support_ticket(context, workspace_id=workspace_id, ticket_id=ticket_id)
+    summary, reply_draft = await _generate_ai_content(thread["messages"])
+    draft = await supabase_request(
+        "rest/v1/rpc/upsert_support_ticket_ai_draft",
+        context.access_token,
+        method="POST",
+        payload={
+            "p_workspace_id": str(workspace_id),
+            "p_ticket_id": str(ticket_id),
+            "p_summary": summary,
+            "p_reply_draft": reply_draft,
+        },
+    )
+    if not isinstance(draft, dict):
+        raise HTTPException(status_code=502, detail="The AI draft could not be saved for review.")
+    return {"draft": draft, "sent": False}
+
+
+async def review_support_ai_draft(
+    context: AuthContext,
+    *,
+    workspace_id: UUID,
+    ticket_id: UUID,
+    status: str,
+) -> dict[str, Any]:
+    _, _, role = await _ticket_context(context, workspace_id, ticket_id)
+    if role not in SUPPORT_STAFF_ROLES:
+        raise HTTPException(status_code=403, detail="Only organization owners and admins can review AI drafts.")
+    if status not in {"approved", "rejected"}:
+        raise HTTPException(status_code=422, detail="Draft review status is invalid.")
+    result = await supabase_request(
+        "rest/v1/rpc/review_support_ticket_ai_draft",
+        context.access_token,
+        method="POST",
+        payload={"p_workspace_id": str(workspace_id), "p_ticket_id": str(ticket_id), "p_status": status},
+    )
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=404, detail="AI draft not found.")
+    return result

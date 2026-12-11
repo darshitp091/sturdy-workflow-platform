@@ -1,14 +1,142 @@
 import json
+import math
+import os
+import re
 import sys
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
+from uuid import UUID
 
 MAX_INPUT_BYTES = 4 * 1024 * 1024
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+MAX_PROVIDER_RESPONSE_BYTES = 1024 * 1024
+
+PROVIDER_OPERATIONS = {
+    "action.google_sheets.append_row": {
+        "provider": "google-sheet",
+        "operation": "append_row",
+        "title": "Append row",
+    },
+    "action.slack.send_message": {
+        "provider": "slack",
+        "operation": "send_message",
+        "title": "Send message",
+    },
+}
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def validate_provider_config(node_type: str, config: dict[str, Any]) -> dict[str, str]:
+    operation = PROVIDER_OPERATIONS.get(node_type)
+    if operation is None:
+        raise ValueError("Provider operation is not enabled in this execution build.")
+    if not isinstance(config, dict):
+        raise ValueError("Provider operation settings must be an object.")
+
+    allowed_keys = {"label", "connection_record_id"}
+    if node_type == "action.google_sheets.append_row":
+        allowed_keys.update({"spreadsheet_id", "range", "values"})
+    else:
+        allowed_keys.update({"channel", "text"})
+    if set(config) - allowed_keys:
+        raise ValueError("Provider operation settings contain unsupported fields.")
+
+    connection_record_id = config.get("connection_record_id")
+    try:
+        UUID(connection_record_id)
+    except (ValueError, TypeError, AttributeError) as error:
+        raise ValueError("Select a connected account before running this operation.") from error
+
+    if node_type == "action.google_sheets.append_row":
+        spreadsheet_id = config.get("spreadsheet_id")
+        sheet_range = config.get("range")
+        values = config.get("values")
+        if not isinstance(spreadsheet_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", spreadsheet_id):
+            raise ValueError("Enter a valid Google spreadsheet ID.")
+        if not isinstance(sheet_range, str) or not re.fullmatch(r"[A-Za-z0-9_ !:$'.,-]{1,200}", sheet_range):
+            raise ValueError("Enter a valid Google Sheets range, such as Sheet1!A1.")
+        if not isinstance(values, list) or not values or len(values) > 100:
+            raise ValueError("Add between 1 and 100 cell values for the new row.")
+        if any(
+            not isinstance(value, (str, int, float, bool, type(None)))
+            or isinstance(value, float) and not math.isfinite(value)
+            or isinstance(value, str) and len(value) > 10000
+            for value in values
+        ):
+            raise ValueError("Google Sheets row values must be short JSON scalar values.")
+    else:
+        channel = config.get("channel")
+        text = config.get("text")
+        if not isinstance(channel, str) or not re.fullmatch(r"[A-Z0-9]{2,80}", channel):
+            raise ValueError("Enter a Slack channel or conversation ID.")
+        if not isinstance(text, str) or not text.strip() or len(text) > 10000:
+            raise ValueError("Enter a Slack message with 1 to 10,000 characters.")
+
+    return operation
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request: Any, file: Any, code: int, message: str, headers: Any, new_url: str) -> None:
+        return None
+
+
+def _call_egress_proxy(
+    node_id: str,
+    node_type: str,
+    config: dict[str, Any],
+) -> Any:
+    proxy_url = os.environ.get("STURDY_EGRESS_PROXY_URL", "")
+    grant = os.environ.get("STURDY_EGRESS_GRANT", "")
+    parsed_proxy_url = urlsplit(proxy_url)
+    if (
+        parsed_proxy_url.scheme != "http"
+        or parsed_proxy_url.hostname != "sturdy-egress-proxy"
+        or parsed_proxy_url.port != 8080
+        or parsed_proxy_url.path not in {"", "/"}
+        or parsed_proxy_url.query
+        or parsed_proxy_url.fragment
+        or not grant
+    ):
+        raise ValueError("The restricted provider proxy is not configured for this execution.")
+
+    payload = json.dumps({
+        "node_id": node_id,
+        "node_type": node_type,
+        "config": config,
+    }, separators=(",", ":")).encode("utf-8")
+    request = urllib.request.Request(
+        f"{proxy_url.rstrip('/')}/v1/operations",
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "X-Sturdy-Execution-Grant": grant,
+        },
+        method="POST",
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
+    try:
+        with opener.open(request, timeout=20) as response:
+            result_bytes = response.read(MAX_PROVIDER_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        raise ValueError(f"The provider proxy rejected the operation (HTTP {error.code}).") from error
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise ValueError("The restricted provider proxy could not complete the operation.") from error
+
+    if len(result_bytes) > MAX_PROVIDER_RESPONSE_BYTES:
+        raise ValueError("Provider response exceeds the sandbox output limit.")
+    try:
+        result = json.loads(result_bytes)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError("The provider proxy returned an invalid response.") from error
+    if not isinstance(result, dict) or "output" not in result:
+        raise ValueError("The provider proxy returned an invalid response.")
+    return result["output"]
 
 
 def _ordered_nodes(definition: dict[str, Any]) -> list[dict[str, Any]]:
@@ -92,6 +220,9 @@ def run_workflow(definition: dict[str, Any], trigger_payload: dict[str, Any]) ->
                 output = trigger_payload
             elif node_type == "action.set":
                 output = {"value": config.get("value")}
+            elif node_type in PROVIDER_OPERATIONS:
+                validate_provider_config(node_type, config)
+                output = _call_egress_proxy(node["id"], node_type, config)
             else:
                 raise ValueError(f"Node type '{node_type}' is not enabled in this execution build.")
             outputs[node["id"]] = output

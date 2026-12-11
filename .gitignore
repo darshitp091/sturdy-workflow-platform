@@ -5,6 +5,8 @@ backend/.venv/
 node_modules/
 .next/
 frontend/.env.local
+frontend/.auth/
+frontend/artifacts/page-screenshots/
 backend/.env
 frontend/tsconfig.tsbuildinfo
 *.py[cod]

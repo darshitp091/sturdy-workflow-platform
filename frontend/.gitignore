@@ -1,0 +1,4 @@
+.vercel
+.env*
+.next-integration-browser-check/
+.next-workflow-test/

@@ -3,7 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.router import router
+from app.telemetry import init_sentry
 
+init_sentry("api")
 app = FastAPI(title="Sturdy Workflow API", version="0.1.0")
 settings = get_settings()
 app.add_middleware(

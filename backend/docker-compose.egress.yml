@@ -1,0 +1,113 @@
+name: sturdy-worker
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - worker-control
+
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile.egress-proxy
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      NANGO_API_KEY: ${NANGO_API_KEY:-}
+      NANGO_API_URL: ${NANGO_API_URL:-https://api.nango.dev}
+      EGRESS_PROXY_SIGNING_KEY: ${EGRESS_PROXY_SIGNING_KEY:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-staging}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.25
+    restart: unless-stopped
+    networks:
+      worker-control: {}
+      sturdy-jobs:
+        aliases:
+          - sturdy-egress-proxy
+      sturdy-egress: {}
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    command: ["python", "-m", "app.worker"]
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL:?Set SUPABASE_URL}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?Set SUPABASE_SERVICE_ROLE_KEY}
+      REDIS_URL: redis://redis:6379/0
+      EXECUTION_SANDBOX_IMAGE: ${EXECUTION_SANDBOX_IMAGE:-sturdy-runner:local}
+      EXECUTION_TIMEOUT_SECONDS: ${EXECUTION_TIMEOUT_SECONDS:-60}
+      EXECUTION_EGRESS_ENABLED: ${EXECUTION_EGRESS_ENABLED:-false}
+      EXECUTION_DOCKER_NETWORK: sturdy-jobs
+      EGRESS_PROXY_SIGNING_KEY: ${EGRESS_PROXY_SIGNING_KEY:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-staging}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+      AI_REMEDIATION_ENABLED: ${AI_REMEDIATION_ENABLED:-false}
+      SUPPORT_AI_API_KEY: ${SUPPORT_AI_API_KEY:-}
+      SUPPORT_AI_API_URL: ${SUPPORT_AI_API_URL:-https://api.openai.com/v1}
+      SUPPORT_AI_MODEL: ${SUPPORT_AI_MODEL:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:-}
+      GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:-}
+      GITHUB_STAGING_BRANCH: ${GITHUB_STAGING_BRANCH:-staging}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      redis:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
+    networks:
+      - worker-control
+      - sturdy-egress
+
+networks:
+  worker-control:
+    internal: true
+  sturdy-egress:
+    driver: bridge
+  sturdy-jobs:
+    name: sturdy-jobs
+    internal: true
+
+volumes:
+  redis-data:

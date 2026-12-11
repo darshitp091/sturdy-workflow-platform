@@ -1,0 +1,535 @@
+"""Exercise workflow editing and run navigation against mocked API responses."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+
+
+WORKFLOW_ID = "test-workflow"
+INTEGRATIONS_WORKSPACE_ID = "integration-workspace"
+TRIGGER_ID = "manual-trigger"
+ACTION_ID = "set-value"
+EXECUTION_ID = "test-execution-0001"
+CREATED_AT = "2026-12-10T12:00:00+00:00"
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-url", default="http://127.0.0.1:3000", help="Running frontend URL.")
+    parser.add_argument("--supabase-url", help="Supabase URL used by the local frontend; only its project reference is used.")
+    parser.add_argument("--api-origin", help="API origin to intercept; defaults to NEXT_PUBLIC_API_URL or localhost:8000.")
+    return parser.parse_args()
+
+
+def configured_supabase_url(override: str | None) -> str:
+    if override:
+        return override
+    environment_url = os.environ.get("NEXT_PUBLIC_SUPABASE_URL")
+    if environment_url:
+        return environment_url
+
+    env_file = Path(__file__).resolve().parents[1] / ".env.local"
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"\s*NEXT_PUBLIC_SUPABASE_URL\s*=\s*(.*?)\s*$", line)
+            if match:
+                return match.group(1).strip("\"'")
+    return "http://127.0.0.1:54321"
+
+
+def configured_api_origin(override: str | None) -> str:
+    if override:
+        return override
+    environment_url = os.environ.get("NEXT_PUBLIC_API_URL")
+    if environment_url:
+        return environment_url
+
+    env_file = Path(__file__).resolve().parents[1] / ".env.local"
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"\s*NEXT_PUBLIC_API_URL\s*=\s*(.*?)\s*$", line)
+            if match:
+                return match.group(1).strip("\"'")
+    return "http://127.0.0.1:8000"
+
+
+def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> None:
+    hostname = urlsplit(supabase_url).hostname
+    if not hostname:
+        raise ValueError("The Supabase URL must include a hostname.")
+    user = {
+        "id": "d01d9d35-4c44-4c89-9d6f-587a90335b0a",
+        "aud": "authenticated",
+        "role": "authenticated",
+        "email": "canvas-test@example.com",
+        "app_metadata": {"provider": "email", "providers": ["email"]},
+        "user_metadata": {},
+        "created_at": CREATED_AT,
+    }
+    definition = {
+        "nodes": [
+            {"id": TRIGGER_ID, "type": "trigger.manual", "config": {"label": "When I run this"}, "position_x": 120, "position_y": 150},
+            {"id": ACTION_ID, "type": "action.set", "config": {"label": "Set a value", "value": "Initial value"}, "position_x": 450, "position_y": 150},
+        ],
+        "connections": [{"source": TRIGGER_ID, "target": ACTION_ID}],
+    }
+    versions = [{"id": "version-1", "version_number": 1, "created_at": CREATED_AT}]
+    current_version_id = "version-1"
+    workflow_name = "Canvas test workflow"
+    stored_definition = json.loads(json.dumps(definition))
+    execution_requests = 0
+    integration_connections: list[dict[str, object]] = []
+    nango_session_requests = 0
+    connection_saves: list[dict[str, object]] = []
+    disconnect_requests: list[str] = []
+    connect_ui_attempts = 0
+    mocked_api_requests: list[str] = []
+    support_ticket: dict[str, object] | None = None
+    support_messages: list[dict[str, object]] = []
+
+    def workflow_payload() -> dict[str, object]:
+        return {
+            "id": WORKFLOW_ID,
+            "workspace_id": "workspace-test",
+            "organization_id": "organization-test",
+            "name": workflow_name,
+            "status": "active",
+            "current_version_id": current_version_id,
+            "created_at": CREATED_AT,
+            "updated_at": CREATED_AT,
+            "current_version": {
+                "definition": stored_definition,
+                "version_number": versions[0]["version_number"],
+            },
+        }
+
+    def fulfill(route: object, data: object, status: int = 200) -> None:
+        route.fulfill(  # type: ignore[attr-defined]
+            status=status,
+            content_type="application/json",
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Headers": "Authorization, Content-Type",
+                "Access-Control-Allow-Methods": "GET, PATCH, POST, OPTIONS",
+            },
+            body=json.dumps(data),
+        )
+
+    def mock_api(route: object) -> None:
+        nonlocal current_version_id, workflow_name, stored_definition, execution_requests
+        nonlocal nango_session_requests
+        nonlocal support_ticket
+        request = route.request  # type: ignore[attr-defined]
+        if request.resource_type == "document":
+            route.continue_()  # type: ignore[attr-defined]
+            return
+        if request.method == "OPTIONS":
+            route.fulfill(  # type: ignore[attr-defined]
+                status=204,
+                headers={
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+                    "Access-Control-Allow-Methods": "GET, PATCH, POST, OPTIONS",
+                },
+            )
+            return
+
+        path = urlsplit(request.url).path.rstrip("/")
+        mocked_api_requests.append(f"{request.method} {path}")
+        if path == "/organizations" and request.method == "GET":
+            fulfill(route, [{"id": "organization-test", "name": "Test organization", "plan": "trial", "trial_ends_at": "2026-12-20T00:00:00Z"}])
+        elif path == "/workspaces" and request.method == "GET":
+            fulfill(route, [{"id": INTEGRATIONS_WORKSPACE_ID, "organization_id": "organization-test", "name": "Test workspace"}])
+        elif path == "/integrations/catalog" and request.method == "GET":
+            fulfill(route, [
+                {
+                    "provider": "slack",
+                    "display_name": "Slack",
+                    "categories": ["communication"],
+                    "auth_mode": "OAUTH2",
+                    "integrations": [{"id": "slack-test", "display_name": "Sturdy Slack"}],
+                    "connectable": True,
+                    "workflow_ready": True,
+                    "runnable_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+                },
+                {
+                    "provider": "notion",
+                    "display_name": "Notion",
+                    "categories": ["productivity"],
+                    "auth_mode": "OAUTH2",
+                    "integrations": [],
+                    "connectable": False,
+                    "workflow_ready": False,
+                    "runnable_operations": [],
+                },
+            ])
+        elif path == "/integrations/connections" and request.method == "GET":
+            fulfill(route, {"connections": integration_connections.copy(), "can_manage": True})
+        elif path == "/billing/status" and request.method == "GET":
+            fulfill(route, {
+                "organization_id": "organization-test",
+                "plan": "trial",
+                "trial_ends_at": "2026-12-20T00:00:00Z",
+                "subscription": None,
+                "usage": {"period_start": "2026-12-01", "executions_started": 3, "execution_limit": None},
+                "usage_limit_pending": True,
+                "sandbox_checkout_available": False,
+                "live_checkout_enabled": False,
+                "checkout_disabled_reason": "Sandbox product IDs are not configured.",
+            })
+        elif path == "/support/tickets" and request.method == "GET":
+            fulfill(route, {
+                "tickets": [support_ticket] if support_ticket else [],
+                "role": "admin",
+                "can_manage": True,
+                "ai_available": False,
+                "workspace_email_configured": False,
+            })
+        elif path == "/support/tickets" and request.method == "POST":
+            payload = request.post_data_json
+            support_ticket = {
+                "id": "support-ticket-1",
+                "workspace_id": payload["workspace_id"],
+                "created_by": "d01d9d35-4c44-4c89-9d6f-587a90335b0a",
+                "subject": payload["subject"],
+                "category": payload["category"],
+                "status": "open",
+                "priority": "normal",
+                "created_at": CREATED_AT,
+                "updated_at": CREATED_AT,
+                "last_message_at": CREATED_AT,
+            }
+            first_message = {
+                "id": "support-message-1",
+                "author_id": "d01d9d35-4c44-4c89-9d6f-587a90335b0a",
+                "author_type": "member",
+                "body": payload["message"],
+                "is_internal": False,
+                "delivery_status": "not_applicable",
+                "created_at": CREATED_AT,
+            }
+            support_messages.clear()
+            support_messages.append(first_message)
+            fulfill(route, {"ticket": support_ticket, "message": first_message, "duplicate": False}, status=201)
+        elif path == "/support/tickets/support-ticket-1" and request.method == "GET":
+            fulfill(route, {
+                "ticket": support_ticket,
+                "messages": support_messages.copy(),
+                "ai_draft": None,
+                "can_manage": True,
+                "ai_available": False,
+                "workspace_email_configured": False,
+            })
+        elif path == "/support/tickets/support-ticket-1/messages" and request.method == "POST":
+            payload = request.post_data_json
+            internal = payload.get("internal", False)
+            message = {
+                "id": f"support-message-{len(support_messages) + 1}",
+                "author_id": "d01d9d35-4c44-4c89-9d6f-587a90335b0a",
+                "author_type": "staff",
+                "body": payload["body"],
+                "is_internal": internal,
+                "delivery_status": "not_applicable" if internal else "awaiting_workspace_email",
+                "created_at": CREATED_AT,
+            }
+            support_messages.append(message)
+            fulfill(route, {"message": message, "email_notification_sent": False})
+        elif path == "/support/tickets/support-ticket-1/status" and request.method == "PATCH":
+            support_ticket["status"] = request.post_data_json["status"]
+            fulfill(route, support_ticket)
+        elif path == "/integrations/connect-session" and request.method == "POST":
+            nango_session_requests += 1
+            fulfill(route, {"token": f"mock-connect-session-{nango_session_requests}", "expires_at": None})
+        elif path == "/integrations/connections" and request.method == "POST":
+            payload = request.post_data_json
+            connection_saves.append(payload)
+            integration_connections.append({
+                "id": "connection-record-1",
+                "provider": payload["provider"],
+                "nango_integration_id": payload["integration_id"],
+                "created_at": CREATED_AT,
+            })
+            fulfill(route, integration_connections[-1], status=201)
+        elif path.startswith("/integrations/connections/") and request.method == "DELETE":
+            disconnect_requests.append(path.rsplit("/", 1)[-1])
+            integration_connections.clear()
+            route.fulfill(status=204, headers={"Access-Control-Allow-Origin": "*"})  # type: ignore[attr-defined]
+        elif path == f"/workflows/{WORKFLOW_ID}" and request.method == "GET":
+            fulfill(route, workflow_payload())
+        elif path == f"/workflows/{WORKFLOW_ID}" and request.method == "PATCH":
+            workflow_name = request.post_data_json.get("name", workflow_name)
+            fulfill(route, workflow_payload())
+        elif path == f"/workflows/{WORKFLOW_ID}/versions" and request.method == "GET":
+            fulfill(route, versions)
+        elif path == f"/workflows/{WORKFLOW_ID}/versions" and request.method == "POST":
+            stored_definition = request.post_data_json
+            current_version_id = f"version-{len(versions) + 1}"
+            versions.insert(0, {"id": current_version_id, "version_number": len(versions) + 1, "created_at": CREATED_AT})
+            fulfill(route, {"id": current_version_id, "version_number": versions[0]["version_number"]}, status=201)
+        elif path == f"/workflows/{WORKFLOW_ID}/execute" and request.method == "POST":
+            execution_requests += 1
+            fulfill(route, {"id": EXECUTION_ID, "status": "queued"}, status=202)
+        elif path == f"/executions/{EXECUTION_ID}" and request.method == "GET":
+            fulfill(route, {
+                "id": EXECUTION_ID,
+                "workflow_id": WORKFLOW_ID,
+                "status": "succeeded",
+                "started_at": CREATED_AT,
+                "finished_at": CREATED_AT,
+            })
+        elif path == f"/executions/{EXECUTION_ID}/steps" and request.method == "GET":
+            action_node = next(node for node in stored_definition["nodes"] if node["id"] == ACTION_ID)
+            fulfill(route, [{
+                "id": "step-test-1",
+                "execution_id": EXECUTION_ID,
+                "node_id": ACTION_ID,
+                "status": "succeeded",
+                "input": {"manual": True},
+                "output": {"value": action_node["config"].get("value")},
+                "error": None,
+                "started_at": CREATED_AT,
+                "finished_at": CREATED_AT,
+            }])
+        else:
+            fulfill(route, {"detail": f"Unexpected mocked request: {request.method} {path}"}, status=404)
+
+    def mock_connect_ui(route: object) -> None:
+        nonlocal connect_ui_attempts
+        connect_ui_attempts += 1
+        if connect_ui_attempts == 1:
+            script = "setTimeout(() => parent.postMessage({type:'ready'}, '*'), 40); setTimeout(() => parent.postMessage({type:'close'}, '*'), 100);"
+        elif connect_ui_attempts == 2:
+            script = "setTimeout(() => parent.postMessage({type:'ready'}, '*'), 40); setTimeout(() => parent.postMessage({type:'error', payload:{errorType:'unknown_error', errorMessage:'session expired'}}, '*'), 100); setTimeout(() => parent.postMessage({type:'close'}, '*'), 180);"
+        else:
+            script = "setTimeout(() => parent.postMessage({type:'ready'}, '*'), 40); setTimeout(() => parent.postMessage({type:'connect', payload:{providerConfigKey:'slack-test', connectionId:'nango-connection-1'}}, '*'), 100);"
+        route.fulfill(  # type: ignore[attr-defined]
+            status=200,
+            content_type="text/html",
+            body=f"<!doctype html><html><body><script>{script}</script></body></html>",
+        )
+
+    def mock_auth(route: object) -> None:
+        request = route.request  # type: ignore[attr-defined]
+        headers = {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "apikey, Authorization, Content-Type, X-Client-Info",
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        }
+        if request.method == "OPTIONS":
+            route.fulfill(status=204, headers=headers)  # type: ignore[attr-defined]
+            return
+        if urlsplit(request.url).path == "/auth/v1/token" and request.method == "POST":
+            route.fulfill(  # type: ignore[attr-defined]
+                status=200,
+                content_type="application/json",
+                headers=headers,
+                body=json.dumps({
+                    "access_token": "playwright-mocked-access-token",
+                    "token_type": "bearer",
+                    "expires_in": 3600,
+                    "refresh_token": "playwright-mocked-refresh-token",
+                    "user": user,
+                }),
+            )
+            return
+        route.fulfill(status=404, headers=headers, body="{}")  # type: ignore[attr-defined]
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page.route(f"{api_origin.rstrip('/')}/**", mock_api)
+        page.route(f"{supabase_url.rstrip('/')}/auth/v1/**", mock_auth)
+        page.route("https://connect.nango.dev/**", mock_connect_ui)
+        browser_errors: list[str] = []
+        failed_requests: list[str] = []
+        page.on("pageerror", lambda error: browser_errors.append(str(error)))
+        page.on("requestfailed", lambda request: failed_requests.append(f"{request.method} {request.url}: {request.failure}"))
+        page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="domcontentloaded", timeout=60000)
+        try:
+            page.get_by_role("textbox", name="Email address").wait_for(timeout=10000)
+        except PlaywrightTimeoutError as error:
+            raise AssertionError(f"Sign-in did not render at {page.url}: {page.locator('body').inner_text()}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
+        page.get_by_role("textbox", name="Email address").fill("canvas-test@example.com")
+        page.locator("#auth-password").fill("not-a-real-password")
+        page.get_by_role("button", name="Sign in", exact=True).click()
+        page.wait_for_url(re.compile(r".*/workflows/test-workflow$"))
+        try:
+            page.get_by_text("Graph is executable").wait_for(timeout=10000)
+        except PlaywrightTimeoutError as error:
+            raise AssertionError(f"Initial workflow validation did not pass. URL: {page.url}\nBody: {page.locator('body').inner_text()}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
+
+        provider_action = page.locator(".catalog-item").filter(has_text="Send a message")
+        try:
+            provider_action.wait_for(timeout=10000)
+        except PlaywrightTimeoutError as error:
+            raise AssertionError(f"Provider action did not load. Builder: {page.locator('.builder-panel').inner_text()}\nAPI calls: {mocked_api_requests}") from error
+        provider_action.click()
+        page.get_by_role("textbox", name="Slack channel ID").fill("C0123456789")
+        page.get_by_role("textbox", name="Message").fill("Browser-test message")
+        page.get_by_role("combobox", name="Connected account").wait_for()
+        page.get_by_role("link", name="Connect an account").wait_for()
+        assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "A provider action without an organization connection must not run."
+        page.get_by_role("button", name="Delete node").click()
+        page.get_by_text("Graph is executable").wait_for()
+
+        action_card = page.locator(f'.editor-node[data-node-id="{ACTION_ID}"]')
+        before_x = int(action_card.get_attribute("data-position-x") or "0")
+        drag_handle = action_card.get_by_role("button", name=re.compile("Move Set a value"))
+        bounds = drag_handle.bounding_box()
+        assert bounds is not None
+        start_x = bounds["x"] + bounds["width"] / 2
+        start_y = bounds["y"] + bounds["height"] / 2
+        page.mouse.move(start_x, start_y)
+        page.mouse.down()
+        page.mouse.move(start_x + 60, start_y + 30, steps=4)
+        page.mouse.up()
+        page.wait_for_function(
+            "([nodeId, initialX]) => Number(document.querySelector(`[data-node-id='${nodeId}']`)?.getAttribute('data-position-x')) !== initialX",
+            arg=[ACTION_ID, before_x],
+        )
+
+        action_card.locator(".node-select-button").click()
+        value_field = page.get_by_role("textbox", name="Value to return")
+        value_field.fill("Sturdy saved output")
+        run_button = page.get_by_role("button", name="▶ Run saved version")
+        assert not run_button.is_enabled(), "A changed workflow must not run before saving."
+        assert execution_requests == 0, "Unsaved edits must not enqueue an execution."
+
+        page.locator(".editor-actions").get_by_role("button", name=re.compile("Add node")).click()
+        page.locator(".catalog-item").filter(has_text="Set a value").click()
+        created_card = page.locator(".editor-node").filter(has_text="Set a value").last
+        created_id = created_card.get_attribute("data-node-id")
+        assert created_id and created_id != ACTION_ID
+
+        page.locator(f'.editor-node[data-node-id="{TRIGGER_ID}"] .node-select-button').click()
+        page.get_by_role("button", name="Connect from this node").click()
+        page.locator(f'.editor-node[data-node-id="{created_id}"] .node-select-button').click()
+        assert page.locator(".workflow-connection").count() == 3, "The connected branch should render three edges."
+        page.get_by_text("Graph is executable").wait_for()
+
+        page.locator(f'.editor-node[data-node-id="{created_id}"] .node-select-button').click()
+        page.get_by_role("button", name="Connect from this node").click()
+        page.locator(f'.editor-node[data-node-id="{TRIGGER_ID}"] .node-select-button').click()
+        page.get_by_text("Connections contain a cycle", exact=False).wait_for()
+        assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "Cyclic graphs must not run."
+
+        page.locator(f'.editor-node[data-node-id="{created_id}"] .node-select-button').click()
+        page.get_by_role("button", name="Delete node").click()
+        page.get_by_text("Graph is executable").wait_for()
+        page.get_by_role("button", name="Save version").click()
+        page.get_by_text("Saved as a new workflow version.").wait_for()
+        assert stored_definition["nodes"][1]["position_x"] != 450, "Dragged positions must be included in the saved definition."
+        assert stored_definition["nodes"][1]["config"]["value"] == "Sturdy saved output"
+        assert len(stored_definition["connections"]) == 1
+
+        run_button = page.get_by_role("button", name="▶ Run saved version")
+        assert run_button.is_enabled(), "A valid saved version should be runnable."
+        run_button.click()
+        page.get_by_role("link", name="View run details").click()
+        page.get_by_role("heading", name="Canvas test workflow").wait_for()
+        page.get_by_role("region", name="Execution steps").get_by_text("succeeded", exact=True).wait_for()
+        page.get_by_text("Output data").click()
+        page.get_by_text('"value": "Sturdy saved output"').wait_for()
+
+        page.get_by_role("link", name="Integrations", exact=True).click()
+        try:
+            page.get_by_role("heading", name="Integrations").wait_for(timeout=10000)
+        except PlaywrightTimeoutError as error:
+            raise AssertionError(f"Integrations did not render at {page.url}: {page.locator('body').inner_text()}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
+        slack_card = page.locator(".provider-card").filter(has_text="Slack")
+        slack_card.get_by_text("Connectable", exact=True).wait_for()
+        slack_card.get_by_text("Workflow-ready", exact=True).wait_for()
+        page.get_by_role("textbox", name="Search providers").fill("notion")
+        assert page.locator(".provider-card").filter(has_text="Slack").count() == 0
+        notion_card = page.locator(".provider-card").filter(has_text="Notion")
+        notion_card.get_by_text("Catalog only", exact=True).wait_for()
+        assert notion_card.get_by_role("button", name="Connect account").count() == 0
+        page.get_by_role("textbox", name="Search providers").fill("")
+        connect_button = slack_card.get_by_role("button", name="Connect account")
+        connect_button.wait_for()
+        connect_button.click()
+        page.get_by_text("Authorization was closed. No account was connected.").wait_for()
+        assert nango_session_requests == 1 and not connection_saves, "Canceling Nango authorization must not persist a connection."
+
+        connect_button.click()
+        page.get_by_text("Nango could not complete authorization. Close this window and start a new connection attempt.").wait_for()
+        assert nango_session_requests == 2 and not connection_saves, "Expired/failed Nango sessions must be recoverable without saving a connection."
+
+        connect_button.click()
+        page.get_by_text("Slack account connected.").wait_for()
+        slack_card.get_by_text("Connected account", exact=True).wait_for()
+        assert len(connection_saves) == 1
+        assert connection_saves[0]["workspace_id"] == INTEGRATIONS_WORKSPACE_ID
+        assert connection_saves[0]["provider"] == "slack"
+        assert connection_saves[0]["integration_id"] == "slack-test"
+        assert connection_saves[0]["connection_id"] == "nango-connection-1"
+
+        slack_card.get_by_role("button", name="Disconnect", exact=True).click()
+        slack_card.get_by_role("button", name="Confirm", exact=True).click()
+        page.get_by_text("Connected account removed from Nango and this workspace.").wait_for()
+        assert disconnect_requests == ["connection-record-1"]
+        slack_card.get_by_text("Connected account", exact=True).wait_for(state="detached")
+
+        page.goto(f"{base_url.rstrip('/')}/settings", wait_until="domcontentloaded", timeout=60000)
+        page.get_by_role("heading", name="Settings").wait_for()
+        billing_grid = page.locator(".billing-status-grid")
+        try:
+            billing_grid.wait_for(timeout=10000)
+        except PlaywrightTimeoutError as error:
+            raise AssertionError(f"Billing status did not render. Settings: {page.locator('.billing-settings-panel').inner_text()}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
+        usage_card = billing_grid.locator(".settings-value").filter(has_text="Executions this month")
+        assert "3" in usage_card.inner_text()
+        page.get_by_text("Pending approval", exact=True).wait_for()
+        assert not page.get_by_role("button", name="Try Standard in sandbox").is_enabled()
+        assert not page.get_by_role("button", name="Try Pro in sandbox").is_enabled()
+        page.get_by_text("Live charging is disabled.").wait_for()
+
+        page.get_by_role("link", name="Support", exact=True).click()
+        page.get_by_role("heading", name="Support").wait_for()
+        page.locator("#support-subject").fill("Workflow support request")
+        page.locator("#support-category").select_option("bug")
+        page.locator("#support-message").fill("A test workflow needs a staff reply.")
+        page.get_by_role("button", name="Create support request").click()
+        page.get_by_text("Support request created. Replies will appear in this ticket.").wait_for()
+        page.get_by_role("heading", name="Workflow support request").wait_for()
+        assert page.get_by_role("button", name="Summarize and draft").is_disabled()
+        page.get_by_role("textbox", name="Reply message").fill("We are looking into this.")
+        page.get_by_role("button", name="Send reply").click()
+        page.get_by_text("Reply saved. Email delivery is pending Workspace mail setup.").wait_for()
+        page.get_by_text("Email notification pending Workspace setup.").wait_for()
+        page.get_by_role("textbox", name="Reply message").fill("Internal escalation note.")
+        page.get_by_role("checkbox", name="Add as an internal note only").check()
+        page.get_by_role("button", name="Add internal note").click()
+        page.get_by_text("Internal note", exact=True).wait_for()
+        page.get_by_role("button", name="Close ticket").click()
+        page.get_by_text("Ticket marked closed.").wait_for()
+        assert support_ticket and support_ticket["status"] == "closed"
+
+        page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="domcontentloaded", timeout=60000)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.get_by_text("Graph is executable").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "The editor must not cause page-level horizontal overflow on mobile."
+        assert not browser_errors, f"Unexpected browser errors: {browser_errors}"
+        browser.close()
+
+
+def main() -> None:
+    arguments = parse_args()
+    run_browser_checks(
+        arguments.base_url,
+        configured_supabase_url(arguments.supabase_url),
+        configured_api_origin(arguments.api_origin),
+    )
+    print("Workflow editor browser checks passed.")
+
+
+if __name__ == "__main__":
+    main()

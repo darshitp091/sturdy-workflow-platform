@@ -1,0 +1,283 @@
+import asyncio
+import json
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from fastapi import HTTPException
+
+import app.support as support
+from app.auth import AuthContext
+
+USER_ID = UUID("d01d9d35-4c44-4c89-9d6f-587a90335b0a")
+WORKSPACE_ID = UUID("6f36b05c-13e1-4ad9-98a6-c56da00da233")
+ORGANIZATION_ID = UUID("2a3ce957-9e90-4438-a933-a52f6597e747")
+TICKET_ID = UUID("5a3b571a-c066-4205-8aca-7b6dcf8a5d71")
+
+
+def member_context() -> AuthContext:
+    return AuthContext(access_token="member-token", user={"id": str(USER_ID), "email": "member@example.com"})
+
+
+def test_ai_redaction_masks_email_phone_credentials_and_urls() -> None:
+    source = "Contact alice@example.com at +1 (415) 555-2671. api_key=sk-private-token https://service.test/path?token=secret"
+
+    redacted = support.redact_for_ai(source)
+
+    assert "alice@example.com" not in redacted
+    assert "415" not in redacted
+    assert "sk-private-token" not in redacted
+    assert "https://service.test" not in redacted
+    assert "[REDACTED EMAIL]" in redacted
+    assert "[REDACTED CREDENTIAL]" in redacted
+    assert "[REDACTED URL]" in redacted
+
+
+def test_ticket_creation_uses_server_resolved_organization_and_idempotency_rpc(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+    submission_id = uuid4()
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> object:
+        calls.append((path, kwargs))
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID), "name": "Support workspace"}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "member"}]
+        if path == "rest/v1/rpc/create_support_ticket":
+            return {"ticket": {"id": str(TICKET_ID), "subject": "Workflow run failed"}, "message": {"body": "Please help"}, "duplicate": False}
+        raise AssertionError(f"Unexpected request: {path}")
+
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    result = asyncio.run(support.create_support_ticket(
+        member_context(),
+        workspace_id=WORKSPACE_ID,
+        submission_id=submission_id,
+        subject="  Workflow run failed  ",
+        category="bug",
+        message="  Please help  ",
+    ))
+
+    assert result["ticket"]["id"] == str(TICKET_ID)
+    rpc_payload = calls[-1][1]["payload"]
+    assert rpc_payload["p_workspace_id"] == str(WORKSPACE_ID)
+    assert rpc_payload["p_submission_id"] == str(submission_id)
+    assert rpc_payload["p_subject"] == "Workflow run failed"
+    assert rpc_payload["p_body"] == "Please help"
+    assert "organization_id" not in rpc_payload
+
+
+def test_duplicate_ticket_submission_returns_existing_ticket_without_recreating_content(monkeypatch: pytest.MonkeyPatch) -> None:
+    submission_id = uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> object:
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID), "name": "Support workspace"}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "member"}]
+        if path == "rest/v1/rpc/create_support_ticket":
+            calls.append(kwargs["payload"])
+            return {"ticket": {"id": str(TICKET_ID), "subject": "Original request"}, "message": {"body": "Original message"}, "duplicate": True}
+        raise AssertionError(f"Unexpected request: {path}")
+
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    result = asyncio.run(support.create_support_ticket(
+        member_context(), workspace_id=WORKSPACE_ID, submission_id=submission_id,
+        subject="Changed retry content", category="general", message="Changed retry message",
+    ))
+
+    assert result["duplicate"] is True
+    assert result["ticket"]["subject"] == "Original request"
+    assert calls[0]["p_submission_id"] == str(submission_id)
+
+
+def test_ticket_creation_denies_viewers_and_cross_tenant_workspaces(monkeypatch: pytest.MonkeyPatch) -> None:
+    rpc_calls: list[str] = []
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> list[dict[str, object]]:
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID), "name": "Support workspace"}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "viewer"}]
+        if path == "rest/v1/rpc/create_support_ticket":
+            rpc_calls.append(path)
+        raise AssertionError(f"Unexpected request: {path}")
+
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    with pytest.raises(HTTPException) as viewer_error:
+        asyncio.run(support.create_support_ticket(
+            member_context(), workspace_id=WORKSPACE_ID, submission_id=uuid4(), subject="Help", category="general", message="Need help"
+        ))
+    assert viewer_error.value.status_code == 403
+    assert rpc_calls == []
+
+    async def not_visible_workspace(path: str, access_token: str, **kwargs: object) -> list[dict[str, object]]:
+        return []
+
+    monkeypatch.setattr(support, "supabase_request", not_visible_workspace)
+    with pytest.raises(HTTPException) as tenant_error:
+        asyncio.run(support.list_support_tickets(member_context(), WORKSPACE_ID))
+    assert tenant_error.value.status_code == 404
+
+
+def test_ticket_lookup_is_filtered_by_workspace_and_organization(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, str] | None]] = []
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> list[dict[str, object]]:
+        params = kwargs.get("params")
+        calls.append((path, params if isinstance(params, dict) else None))
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID), "name": "Workspace"}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "member"}]
+        return []
+
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(support.get_support_ticket(member_context(), workspace_id=WORKSPACE_ID, ticket_id=TICKET_ID))
+
+    assert error.value.status_code == 404
+    ticket_query = next(params for path, params in calls if path == "rest/v1/support_tickets")
+    assert ticket_query["organization_id"] == f"eq.{ORGANIZATION_ID}"
+    assert ticket_query["workspace_id"] == f"eq.{WORKSPACE_ID}"
+
+
+def test_staff_reply_is_saved_without_claiming_email_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    async def fake_ticket_context(context: AuthContext, workspace_id: UUID, ticket_id: UUID) -> tuple[dict[str, object], dict[str, object], str]:
+        return {"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID)}, {"id": str(TICKET_ID)}, "admin"
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> dict[str, object]:
+        calls.append((path, kwargs))
+        if path == "rest/v1/rpc/add_support_ticket_message":
+            return {"id": str(uuid4()), "body": "We are investigating", "author_type": "staff", "delivery_status": "awaiting_workspace_email"}
+        raise AssertionError(f"Unexpected request: {path}")
+
+    monkeypatch.setattr(support, "_ticket_context", fake_ticket_context)
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    result = asyncio.run(support.add_support_message(
+        member_context(), workspace_id=WORKSPACE_ID, ticket_id=TICKET_ID, body="We are investigating"
+    ))
+
+    assert result["message"]["delivery_status"] == "awaiting_workspace_email"
+    assert result["email_notification_sent"] is False
+    assert calls[-1][1]["payload"]["p_is_internal"] is False
+
+
+def test_ai_draft_disabled_without_configuration_and_never_sends(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_ticket_context(context: AuthContext, workspace_id: UUID, ticket_id: UUID) -> tuple[dict[str, object], dict[str, object], str]:
+        return {"id": str(WORKSPACE_ID)}, {"id": str(TICKET_ID)}, "admin"
+
+    async def fake_ticket_detail(context: AuthContext, *, workspace_id: UUID, ticket_id: UUID) -> dict[str, object]:
+        return {"messages": [{"author_type": "member", "body": "Cannot find a workflow."}]}
+
+    monkeypatch.setattr(support, "_ticket_context", fake_ticket_context)
+    monkeypatch.setattr(support, "get_support_ticket", fake_ticket_detail)
+    monkeypatch.setattr(support, "get_settings", lambda: SimpleNamespace(
+        support_ai_enabled=False,
+        support_ai_api_key="",
+        support_ai_api_url="https://api.openai.com/v1",
+        support_ai_model="",
+    ))
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(support.generate_support_ai_draft(member_context(), workspace_id=WORKSPACE_ID, ticket_id=TICKET_ID))
+
+    assert error.value.status_code == 503
+    assert "disabled" in error.value.detail
+
+
+def test_ai_draft_sends_redacted_context_and_stores_pending_review_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    content = json.dumps({"summary": "A workspace member needs help.", "reply_draft": "We are reviewing the issue."})
+    observed: dict[str, object] = {}
+    saved_draft = {"summary": "A workspace member needs help.", "reply_draft": "We are reviewing the issue.", "status": "pending_review"}
+
+    async def fake_ticket_context(context: AuthContext, workspace_id: UUID, ticket_id: UUID) -> tuple[dict[str, object], dict[str, object], str]:
+        return {"id": str(WORKSPACE_ID)}, {"id": str(TICKET_ID)}, "owner"
+
+    async def fake_ticket_detail(context: AuthContext, *, workspace_id: UUID, ticket_id: UUID) -> dict[str, object]:
+        return {"messages": [{
+            "author_type": "member",
+            "body": "Email alice@example.com. api_key=sk-test-secret call +1 415 555 2671 at https://private.test/path",
+        }]}
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self) -> dict[str, object]:
+            return {"choices": [{"message": {"content": content}}]}
+
+    class FakeClient:
+        async def __aenter__(self) -> "FakeClient":
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def post(self, url: str, *, headers: dict[str, str], json: dict[str, object]) -> FakeResponse:
+            observed.update({"url": url, "headers": headers, "payload": json})
+            return FakeResponse()
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> dict[str, object]:
+        observed["database_path"] = path
+        observed["database_payload"] = kwargs.get("payload")
+        return saved_draft
+
+    monkeypatch.setattr(support, "_ticket_context", fake_ticket_context)
+    monkeypatch.setattr(support, "get_support_ticket", fake_ticket_detail)
+    monkeypatch.setattr(support, "get_settings", lambda: SimpleNamespace(
+        support_ai_enabled=True,
+        support_ai_api_key="server-only-ai-key",
+        support_ai_api_url="https://ai.provider.test/v1",
+        support_ai_model="test-model",
+    ))
+    monkeypatch.setattr(support.httpx, "AsyncClient", lambda **kwargs: FakeClient())
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+
+    result = asyncio.run(support.generate_support_ai_draft(member_context(), workspace_id=WORKSPACE_ID, ticket_id=TICKET_ID))
+    prompt = str(observed["payload"])
+
+    assert result == {"draft": saved_draft, "sent": False}
+    assert "alice@example.com" not in prompt
+    assert "sk-test-secret" not in prompt
+    assert "private.test" not in prompt
+    assert "[REDACTED EMAIL]" in prompt
+    assert "[REDACTED CREDENTIAL]" in prompt
+    assert observed["database_path"] == "rest/v1/rpc/upsert_support_ticket_ai_draft"
+    assert observed["database_payload"]["p_summary"] == saved_draft["summary"]
+
+
+def test_ai_draft_review_records_human_approval_without_sending(monkeypatch: pytest.MonkeyPatch) -> None:
+    approved_draft = {"ticket_id": str(TICKET_ID), "status": "approved", "reply_draft": "Reviewed reply"}
+
+    async def fake_ticket_context(context: AuthContext, workspace_id: UUID, ticket_id: UUID) -> tuple[dict[str, object], dict[str, object], str]:
+        return {"id": str(WORKSPACE_ID)}, {"id": str(TICKET_ID)}, "admin"
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> dict[str, object]:
+        assert path == "rest/v1/rpc/review_support_ticket_ai_draft"
+        assert kwargs["payload"]["p_status"] == "approved"
+        return approved_draft
+
+    monkeypatch.setattr(support, "_ticket_context", fake_ticket_context)
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    result = asyncio.run(support.review_support_ai_draft(
+        member_context(), workspace_id=WORKSPACE_ID, ticket_id=TICKET_ID, status="approved"
+    ))
+
+    assert result == approved_draft
+    assert "sent" not in result
+
+
+def test_support_ticket_catalog_route_requires_authentication() -> None:
+    async def request_support() -> httpx.Response:
+        from app.main import app
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.get("/support/tickets", params={"workspace_id": str(WORKSPACE_ID)})
+
+    response = asyncio.run(request_support())
+
+    assert response.status_code == 401

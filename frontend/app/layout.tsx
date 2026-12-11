@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import "./sturdy.css";
+import "./visual-refresh.css";
+import "./home-experience.css";
+import "./platform-refresh.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Sturdy — Automation built for production",
+    default: "Sturdy — Workflow automation made clear",
     template: "%s · Sturdy",
   },
   description:
-    "Build dependable automations with isolated runs, clear history, and workflows your team can trust.",
+    "Build workflows your team can follow, inspect every run, and keep changes traceable.",
 };
 
 export default function RootLayout({

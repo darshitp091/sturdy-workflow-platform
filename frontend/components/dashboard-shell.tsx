@@ -13,6 +13,7 @@ const navigation = [
   { href: "/workflows", label: "Workflows", icon: "◇" },
   { href: "/history", label: "Run history", icon: "↻" },
   { href: "/integrations", label: "Integrations", icon: "⌘" },
+  { href: "/support", label: "Support", icon: "?" },
   { href: "/settings", label: "Settings", icon: "⚙" },
 ];
 

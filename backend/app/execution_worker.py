@@ -7,7 +7,8 @@ from uuid import UUID
 import httpx
 
 from app.config import get_settings
-from worker.runner import MAX_INPUT_BYTES, MAX_OUTPUT_BYTES
+from app.egress_security import config_digest, create_execution_grant
+from worker.runner import MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, PROVIDER_OPERATIONS, validate_provider_config
 
 
 def _timestamp() -> str:
@@ -59,6 +60,8 @@ def run_in_sandbox(
     execution_id: str,
     definition: dict[str, Any],
     trigger_payload: dict[str, Any],
+    *,
+    egress_grant: str | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     request_bytes = json.dumps(
@@ -68,12 +71,33 @@ def run_in_sandbox(
     if len(request_bytes) > MAX_INPUT_BYTES:
         raise RuntimeError("Execution input exceeds the sandbox limit.")
 
+    provider_nodes = [node for node in definition.get("nodes", []) if node.get("type") in PROVIDER_OPERATIONS]
+    if provider_nodes:
+        if not settings.execution_egress_enabled or not egress_grant or not settings.egress_proxy_signing_key:
+            raise RuntimeError("Restricted provider egress is not configured for this execution.")
+        if settings.execution_docker_network != "sturdy-jobs":
+            raise RuntimeError("Provider jobs must use the dedicated sturdy-jobs network.")
+        try:
+            network = subprocess.run(
+                ["docker", "network", "inspect", "--format", "{{.Internal}}", "sturdy-jobs"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise RuntimeError("The restricted Docker network could not be verified.") from error
+        if network.returncode != 0 or network.stdout.decode("utf-8", errors="replace").strip().lower() != "true":
+            raise RuntimeError("The sturdy-jobs Docker network must exist and be internal.")
+        docker_network = "sturdy-jobs"
+    else:
+        docker_network = "none"
+
     container_name = f"sturdy-run-{UUID(execution_id)}"
     command = [
         "docker", "run", "--rm", "--interactive",
         f"--name={container_name}",
         f"--label=com.sturdy.execution={execution_id}",
-        "--network=none",
+        f"--network={docker_network}",
         "--read-only",
         "--memory=256m",
         "--cpus=0.5",
@@ -83,8 +107,13 @@ def run_in_sandbox(
         "--user=65534:65534",
         "--tmpfs=/tmp:rw,noexec,nosuid,size=16m",
         "--pull=never",
-        settings.sandbox_image,
     ]
+    if provider_nodes:
+        command.extend([
+            "--env=STURDY_EGRESS_PROXY_URL=http://sturdy-egress-proxy:8080",
+            f"--env=STURDY_EGRESS_GRANT={egress_grant}",
+        ])
+    command.append(settings.sandbox_image)
     try:
         completed = subprocess.run(
             command,
@@ -149,6 +178,58 @@ def _save_steps(
     )
 
 
+def _create_egress_grant(
+    store: WorkerStore,
+    execution: dict[str, Any],
+    definition: dict[str, Any],
+) -> str | None:
+    provider_nodes = [node for node in definition.get("nodes", []) if node.get("type") in PROVIDER_OPERATIONS]
+    if not provider_nodes:
+        return None
+
+    settings = get_settings()
+    if not settings.execution_egress_enabled:
+        raise RuntimeError("Restricted provider egress is disabled for this deployment.")
+    grants = []
+    for node in provider_nodes:
+        operation = validate_provider_config(node["type"], node.get("config", {}))
+        connection_record_id = str(UUID(node["config"]["connection_record_id"]))
+        connections = store.request(
+            "GET",
+            "rest/v1/connections",
+            params={
+                "select": "id,organization_id,provider,nango_connection_id,nango_integration_id",
+                "id": f"eq.{connection_record_id}",
+                "organization_id": f"eq.{execution['organization_id']}",
+                "provider": f"eq.{operation['provider']}",
+                "limit": "1",
+            },
+        )
+        if not connections:
+            raise RuntimeError("The selected connected account is unavailable to this organization.")
+        connection = connections[0]
+        nango_connection_id = connection.get("nango_connection_id")
+        integration_id = connection.get("nango_integration_id")
+        if not isinstance(nango_connection_id, str) or not nango_connection_id or not isinstance(integration_id, str) or not integration_id:
+            raise RuntimeError("The selected connected account is missing its Nango configuration.")
+        grants.append({
+            "node_id": str(node["id"]),
+            "node_type": node["type"],
+            "provider": operation["provider"],
+            "integration_id": integration_id,
+            "connection_id": nango_connection_id,
+            "config_sha256": config_digest(node.get("config", {})),
+        })
+
+    return create_execution_grant(
+        execution_id=str(execution["id"]),
+        organization_id=str(execution["organization_id"]),
+        operations=grants,
+        signing_key=settings.egress_proxy_signing_key,
+        expires_in=settings.execution_timeout_seconds + 30,
+    )
+
+
 def run_execution(execution_id: str) -> None:
     UUID(execution_id)
     store = WorkerStore()
@@ -179,7 +260,14 @@ def run_execution(execution_id: str) -> None:
         )
         if not versions:
             raise RuntimeError("Workflow version was not found.")
-        result = run_in_sandbox(execution_id, versions[0]["definition"], execution.get("trigger_payload") or {})
+        definition = versions[0]["definition"]
+        egress_grant = _create_egress_grant(store, execution, definition)
+        result = run_in_sandbox(
+            execution_id,
+            definition,
+            execution.get("trigger_payload") or {},
+            egress_grant=egress_grant,
+        )
         _save_steps(store, execution, execution["workflow_version_id"], result["steps"])
         store.request(
             "PATCH",

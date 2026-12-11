@@ -1,16 +1,228 @@
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import AuthContext, require_auth
+from app.billing import create_sandbox_checkout, get_billing_status, handle_paddle_webhook
 from app.config import get_settings
 from app.execution_queue import enqueue_execution, get_execution_queue
-from app.schemas import WorkflowCreate, WorkflowDefinition, WorkflowPatch, WorkspaceCreate
+from app.integrations import (
+    complete_connection,
+    create_connect_session,
+    disconnect_connection,
+    list_provider_catalog,
+    list_workspace_connections,
+)
+from app.schemas import (
+    BillingCheckoutRequest,
+    IntegrationConnectRequest,
+    IntegrationConnectionCompleteRequest,
+    SupportAIDraftRequest,
+    SupportAIDraftReviewRequest,
+    SupportTicketCreateRequest,
+    SupportTicketMessageCreateRequest,
+    SupportTicketStatusRequest,
+    WorkflowCreate,
+    WorkflowDefinition,
+    WorkflowPatch,
+    WorkspaceCreate,
+)
+from app.sentry_triage import MAX_SENTRY_WEBHOOK_BYTES, receive_sentry_webhook
+from app.sentry_triage import SENTRY_WEBHOOK_RESOURCE_MAX_LENGTH
+from app.support import (
+    add_support_message,
+    create_support_ticket,
+    generate_support_ai_draft,
+    get_support_ticket,
+    list_support_tickets,
+    review_support_ai_draft,
+    set_support_ticket_status,
+)
 from app.supabase_client import supabase_request
 
 router = APIRouter()
+
+
+async def _read_request_body_limited(request: Request, maximum_bytes: int, detail: str) -> bytes:
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > maximum_bytes:
+            raise HTTPException(status_code=413, detail=detail)
+    return bytes(body)
+
+
+@router.get("/billing/status")
+async def get_workspace_billing_status(
+    workspace_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await get_billing_status(context, workspace_id)
+
+
+@router.post("/billing/checkout")
+async def create_billing_checkout(
+    request: BillingCheckoutRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, str]:
+    return await create_sandbox_checkout(context, workspace_id=request.workspace_id, plan=request.plan)
+
+
+@router.post("/billing/webhook")
+async def paddle_webhook(
+    request: Request,
+    signature: str | None = Header(default=None, alias="Paddle-Signature"),
+) -> dict[str, Any]:
+    raw_body = await _read_request_body_limited(request, 1024 * 1024, "Paddle webhook payload is too large.")
+    return await handle_paddle_webhook(raw_body, signature or "")
+
+
+@router.post("/sentry/webhook")
+async def sentry_webhook(
+    request: Request,
+    signature: str | None = Header(default=None, alias="Sentry-Hook-Signature"),
+    resource: str = Header(default="issue", alias="Sentry-Hook-Resource", max_length=SENTRY_WEBHOOK_RESOURCE_MAX_LENGTH),
+) -> dict[str, Any]:
+    raw_body = await _read_request_body_limited(request, MAX_SENTRY_WEBHOOK_BYTES, "Sentry webhook payload is too large.")
+    return await receive_sentry_webhook(raw_body, signature or "", resource)
+
+
+@router.get("/support/tickets")
+async def get_support_tickets(
+    workspace_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await list_support_tickets(context, workspace_id)
+
+
+@router.post("/support/tickets")
+async def post_support_ticket(
+    request: SupportTicketCreateRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await create_support_ticket(
+        context,
+        workspace_id=request.workspace_id,
+        submission_id=request.submission_id,
+        subject=request.subject,
+        category=request.category,
+        message=request.message,
+    )
+
+
+@router.get("/support/tickets/{ticket_id}")
+async def get_support_ticket_detail(
+    ticket_id: UUID,
+    workspace_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await get_support_ticket(context, workspace_id=workspace_id, ticket_id=ticket_id)
+
+
+@router.post("/support/tickets/{ticket_id}/messages")
+async def post_support_ticket_message(
+    ticket_id: UUID,
+    request: SupportTicketMessageCreateRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await add_support_message(
+        context,
+        workspace_id=request.workspace_id,
+        ticket_id=ticket_id,
+        body=request.body,
+        internal=request.internal,
+    )
+
+
+@router.patch("/support/tickets/{ticket_id}/status")
+async def patch_support_ticket_status(
+    ticket_id: UUID,
+    request: SupportTicketStatusRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await set_support_ticket_status(
+        context,
+        workspace_id=request.workspace_id,
+        ticket_id=ticket_id,
+        status=request.status,
+    )
+
+
+@router.post("/support/tickets/{ticket_id}/ai-draft")
+async def post_support_ai_draft(
+    ticket_id: UUID,
+    request: SupportAIDraftRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await generate_support_ai_draft(context, workspace_id=request.workspace_id, ticket_id=ticket_id)
+
+
+@router.post("/support/tickets/{ticket_id}/ai-draft/review")
+async def review_support_ticket_ai_draft(
+    ticket_id: UUID,
+    request: SupportAIDraftReviewRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await review_support_ai_draft(
+        context,
+        workspace_id=request.workspace_id,
+        ticket_id=ticket_id,
+        status=request.status,
+    )
+
+
+@router.get("/integrations/catalog")
+async def get_integrations_catalog(
+    context: AuthContext = Depends(require_auth),
+) -> list[dict[str, Any]]:
+    return await list_provider_catalog()
+
+
+@router.get("/integrations/connections")
+async def get_integration_connections(
+    workspace_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await list_workspace_connections(context, workspace_id)
+
+
+@router.post("/integrations/connect-session")
+async def create_integration_connect_session(
+    request: IntegrationConnectRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await create_connect_session(
+        context,
+        workspace_id=request.workspace_id,
+        provider=request.provider,
+        integration_id=request.integration_id,
+    )
+
+
+@router.post("/integrations/connections")
+async def save_integration_connection(
+    request: IntegrationConnectionCompleteRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await complete_connection(
+        context,
+        workspace_id=request.workspace_id,
+        provider=request.provider,
+        integration_id=request.integration_id,
+        connection_id=request.connection_id,
+    )
+
+
+@router.delete("/integrations/connections/{connection_record_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_integration_connection(
+    connection_record_id: UUID,
+    workspace_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> Response:
+    await disconnect_connection(context, workspace_id=workspace_id, connection_record_id=connection_record_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/auth/me")

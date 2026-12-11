@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
-import { Brand } from "@/components/site-chrome";
+import { AuthLayout } from "@/components/auth-layout";
+import { PasswordField } from "@/components/password-field";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export default function UpdatePasswordPage() {
@@ -38,18 +38,17 @@ export default function UpdatePasswordPage() {
     router.refresh();
   }
 
-  return <main className="auth-page">
-    <div className="auth-top"><Brand /><Link href="/">Back to home</Link></div>
-    <section className="auth-panel" aria-labelledby="password-title">
+  return <AuthLayout>
+    <div className="auth-panel-content" aria-labelledby="password-title">
       <p className="section-label">Account security</p>
       <h1 id="password-title">Choose a new password</h1>
       <p className="auth-subtitle">Use at least 10 characters you haven’t used before.</p>
       <form className="auth-form" onSubmit={updatePassword}>
-        <label>New password<input type="password" autoComplete="new-password" minLength={10} value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
-        <label>Confirm password<input type="password" autoComplete="new-password" minLength={10} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required /></label>
+        <PasswordField id="new-password" label="New password" autoComplete="new-password" value={password} onChange={setPassword} />
+        <PasswordField id="confirm-password" label="Confirm password" autoComplete="new-password" value={confirmation} onChange={setConfirmation} />
         {error && <p className="form-message" role="alert">{error}</p>}
         <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? "Updating…" : "Update password"}</button>
       </form>
-    </section>
-  </main>;
+    </div>
+  </AuthLayout>;
 }

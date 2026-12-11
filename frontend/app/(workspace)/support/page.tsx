@@ -1,0 +1,337 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+
+import { useAuth } from "@/components/auth-provider";
+import { apiRequest, type Workspace } from "@/lib/api";
+
+type SupportTicket = {
+  id: string;
+  workspace_id: string;
+  created_by: string;
+  subject: string;
+  category: string;
+  status: "open" | "pending" | "closed";
+  priority: string;
+  created_at: string;
+  updated_at: string;
+  last_message_at: string;
+};
+type SupportMessage = {
+  id: string;
+  author_id: string | null;
+  author_type: "member" | "staff";
+  body: string;
+  is_internal: boolean;
+  delivery_status: "not_applicable" | "awaiting_workspace_email" | "sent";
+  created_at: string;
+};
+type SupportOverview = { tickets: SupportTicket[]; role: string; can_manage: boolean; ai_available: boolean; workspace_email_configured: boolean };
+type AIDraft = { summary: string; reply_draft: string; status: "pending_review" | "approved" | "rejected"; generated_at: string };
+type TicketDetail = { ticket: SupportTicket; messages: SupportMessage[]; ai_draft: AIDraft | null; can_manage: boolean; ai_available: boolean; workspace_email_configured: boolean };
+type TicketCreated = { ticket: SupportTicket; message: SupportMessage; duplicate: boolean };
+
+function displayDate(value: string): string {
+  return new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function requestError(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+export default function SupportPage() {
+  const { accessToken } = useAuth();
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [selectedTicketId, setSelectedTicketId] = useState("");
+  const [ticketDetail, setTicketDetail] = useState<TicketDetail | null>(null);
+  const [loadedDetailTicketId, setLoadedDetailTicketId] = useState("");
+  const [role, setRole] = useState("");
+  const [aiAvailable, setAiAvailable] = useState(false);
+  const [workspaceEmailConfigured, setWorkspaceEmailConfigured] = useState(false);
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
+  const [ticketLoading, setTicketLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [generatingDraft, setGeneratingDraft] = useState(false);
+  const [ticketListRevision, setTicketListRevision] = useState(0);
+  const [detailRevision, setDetailRevision] = useState(0);
+  const [subject, setSubject] = useState("");
+  const [category, setCategory] = useState("general");
+  const [newTicketMessage, setNewTicketMessage] = useState("");
+  const [replyText, setReplyText] = useState("");
+  const [internalNote, setInternalNote] = useState(false);
+  const [submissionId, setSubmissionId] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (!accessToken) return;
+    let active = true;
+    apiRequest<Workspace[]>("/workspaces", accessToken)
+      .then((availableWorkspaces) => {
+        if (!active) return;
+        setWorkspaces(availableWorkspaces);
+        setWorkspaceId((current) => current || availableWorkspaces[0]?.id || "");
+        if (!availableWorkspaces.length) setTicketLoading(false);
+      })
+      .catch((requestFailure: unknown) => {
+        if (active) {
+          setError(requestError(requestFailure, "Could not load workspaces."));
+          setTicketLoading(false);
+        }
+      })
+      .finally(() => { if (active) setWorkspaceLoading(false); });
+    return () => { active = false; };
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!accessToken || !workspaceId) return;
+    let active = true;
+    apiRequest<SupportOverview>(`/support/tickets?workspace_id=${encodeURIComponent(workspaceId)}`, accessToken)
+      .then((overview) => {
+        if (!active) return;
+        setTickets(overview.tickets);
+        setRole(overview.role);
+        setAiAvailable(overview.ai_available);
+        setWorkspaceEmailConfigured(overview.workspace_email_configured);
+        setSelectedTicketId((current) => current && overview.tickets.some((ticket) => ticket.id === current)
+          ? current
+          : overview.tickets[0]?.id ?? "");
+        setError("");
+      })
+      .catch((requestFailure: unknown) => {
+        if (active) setError(requestError(requestFailure, "Could not load support tickets."));
+      })
+      .finally(() => { if (active) setTicketLoading(false); });
+    return () => { active = false; };
+  }, [accessToken, workspaceId, ticketListRevision]);
+
+  useEffect(() => {
+    if (!accessToken || !workspaceId || !selectedTicketId) return;
+    let active = true;
+    apiRequest<TicketDetail>(`/support/tickets/${encodeURIComponent(selectedTicketId)}?workspace_id=${encodeURIComponent(workspaceId)}`, accessToken)
+      .then((detail) => {
+        if (active) {
+          setTicketDetail(detail);
+          setLoadedDetailTicketId(selectedTicketId);
+        }
+      })
+      .catch((requestFailure: unknown) => {
+        if (active) {
+          setError(requestError(requestFailure, "Could not open this support ticket."));
+          setLoadedDetailTicketId(selectedTicketId);
+        }
+      });
+    return () => { active = false; };
+  }, [accessToken, workspaceId, selectedTicketId, detailRevision]);
+
+  const canCreate = role === "owner" || role === "admin" || role === "member";
+  const canManage = role === "owner" || role === "admin";
+  const currentTicketDetail = ticketDetail?.ticket.id === selectedTicketId ? ticketDetail : null;
+  const detailLoading = Boolean(selectedTicketId) && loadedDetailTicketId !== selectedTicketId;
+
+  async function submitTicket(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!accessToken || !workspaceId || !canCreate || creating) return;
+    const idempotencyId = submissionId || crypto.randomUUID();
+    setSubmissionId(idempotencyId);
+    setCreating(true);
+    setError("");
+    setNotice("");
+    try {
+      const created = await apiRequest<TicketCreated>("/support/tickets", accessToken, {
+        method: "POST",
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          submission_id: idempotencyId,
+          subject,
+          category,
+          message: newTicketMessage,
+        }),
+      });
+      setSubject("");
+      setCategory("general");
+      setNewTicketMessage("");
+      setSubmissionId("");
+      setSelectedTicketId(created.ticket.id);
+      setTicketLoading(true);
+      setTicketListRevision((revision) => revision + 1);
+      setNotice(created.duplicate ? "This support request was already received." : "Support request created. Replies will appear in this ticket.");
+    } catch (requestFailure) {
+      setError(requestError(requestFailure, "Could not create the support ticket."));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function sendMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!accessToken || !workspaceId || !selectedTicketId || sending || !replyText.trim()) return;
+    setSending(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await apiRequest<{ message: SupportMessage; email_notification_sent: boolean }>(
+        `/support/tickets/${encodeURIComponent(selectedTicketId)}/messages`,
+        accessToken,
+        {
+          method: "POST",
+          body: JSON.stringify({ workspace_id: workspaceId, body: replyText, internal: canManage && internalNote }),
+        },
+      );
+      setReplyText("");
+      setInternalNote(false);
+      setTicketLoading(true);
+      setDetailRevision((revision) => revision + 1);
+      setTicketListRevision((revision) => revision + 1);
+      setNotice(result.message.delivery_status === "awaiting_workspace_email"
+        ? "Reply saved. Email delivery is pending Workspace mail setup."
+        : "Message added to the ticket.");
+    } catch (requestFailure) {
+      setError(requestError(requestFailure, "Could not add this message."));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function changeStatus(status: "open" | "pending" | "closed") {
+    if (!accessToken || !workspaceId || !selectedTicketId || !canManage) return;
+    setError("");
+    try {
+      await apiRequest(`/support/tickets/${encodeURIComponent(selectedTicketId)}/status`, accessToken, {
+        method: "PATCH",
+        body: JSON.stringify({ workspace_id: workspaceId, status }),
+      });
+      setTicketLoading(true);
+      setDetailRevision((revision) => revision + 1);
+      setTicketListRevision((revision) => revision + 1);
+      setNotice(`Ticket marked ${status}.`);
+    } catch (requestFailure) {
+      setError(requestError(requestFailure, "Could not update ticket status."));
+    }
+  }
+
+  async function generateAIDraft() {
+    if (!accessToken || !workspaceId || !selectedTicketId || !canManage || !aiAvailable || generatingDraft) return;
+    setGeneratingDraft(true);
+    setError("");
+    try {
+      await apiRequest(`/support/tickets/${encodeURIComponent(selectedTicketId)}/ai-draft`, accessToken, {
+        method: "POST",
+        body: JSON.stringify({ workspace_id: workspaceId }),
+      });
+      setDetailRevision((revision) => revision + 1);
+      setNotice("AI summary and reply draft are ready for staff review. Nothing was sent.");
+    } catch (requestFailure) {
+      setError(requestError(requestFailure, "Could not generate an AI draft."));
+    } finally {
+      setGeneratingDraft(false);
+    }
+  }
+
+  async function reviewAIDraft(status: "approved" | "rejected") {
+    if (!accessToken || !workspaceId || !selectedTicketId || !canManage || !ticketDetail?.ai_draft) return;
+    setError("");
+    try {
+      const draft = await apiRequest<AIDraft>(`/support/tickets/${encodeURIComponent(selectedTicketId)}/ai-draft/review`, accessToken, {
+        method: "POST",
+        body: JSON.stringify({ workspace_id: workspaceId, status }),
+      });
+      if (status === "approved") {
+        setReplyText(draft.reply_draft);
+        setInternalNote(false);
+        setNotice("Draft approved. Review the text and choose Send reply to post it.");
+      } else {
+        setNotice("AI draft rejected. No reply was sent.");
+      }
+      setDetailRevision((revision) => revision + 1);
+    } catch (requestFailure) {
+      setError(requestError(requestFailure, "Could not record the draft review."));
+    }
+  }
+
+  const selectedWorkspace = workspaces.find((item) => item.id === workspaceId);
+
+  return <div className="page-stack support-page" aria-busy={workspaceLoading || ticketLoading}>
+    <section className="page-heading-row">
+      <div><p className="section-label">Workspace help</p><h1>Support</h1><p>Open a request and keep the conversation with your team.</p></div>
+      {workspaces.length > 1 && <label className="support-workspace-select">Workspace<select aria-label="Support workspace" value={workspaceId} onChange={(event) => {
+        setWorkspaceId(event.target.value);
+        setTickets([]);
+        setTicketDetail(null);
+        setSelectedTicketId("");
+        setTicketLoading(true);
+      }}>{workspaces.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}
+    </section>
+
+    {error && <div className="support-alert" role="alert">{error}</div>}
+    {notice && <div className="support-notice" role="status">{notice}</div>}
+
+    <div className="support-layout">
+      <section className="support-ticket-column" aria-label="Support requests">
+        <div className="support-column-heading"><div><h2>Your requests</h2><p>{selectedWorkspace?.name ?? "Workspace"}</p></div><span className="support-count">{tickets.length}</span></div>
+        {ticketLoading && <p className="support-muted">Loading requests…</p>}
+        {!ticketLoading && !tickets.length && <div className="support-empty"><span aria-hidden="true">◇</span><strong>No requests yet</strong><p>Send a note and your team can follow up here.</p></div>}
+        <div className="support-ticket-list">
+          {tickets.map((ticket) => <button className={`support-ticket-item ${ticket.id === selectedTicketId ? "is-selected" : ""}`} type="button" key={ticket.id} onClick={() => setSelectedTicketId(ticket.id)}>
+            <span className={`support-ticket-status status-${ticket.status}`}>{ticket.status}</span>
+            <strong>{ticket.subject}</strong>
+            <span className="support-ticket-meta">{ticket.category} · {displayDate(ticket.last_message_at)}</span>
+          </button>)}
+        </div>
+      </section>
+
+      <section className="support-thread-column" aria-label="Support conversation">
+        {!selectedTicketId && <div className="support-thread-empty"><strong>Choose a request</strong><p>Your messages and replies will appear in the conversation.</p></div>}
+        {detailLoading && <p className="support-muted">Loading conversation…</p>}
+        {currentTicketDetail && <>
+          <div className="support-thread-heading">
+            <div><span className={`support-ticket-status status-${currentTicketDetail.ticket.status}`}>{currentTicketDetail.ticket.status}</span><h2>{currentTicketDetail.ticket.subject}</h2><p>{currentTicketDetail.ticket.category} · Opened {displayDate(currentTicketDetail.ticket.created_at)}</p></div>
+            {canManage && <button className="button button-secondary button-compact" type="button" onClick={() => void changeStatus(currentTicketDetail.ticket.status === "closed" ? "open" : "closed")}>{currentTicketDetail.ticket.status === "closed" ? "Reopen" : "Close ticket"}</button>}
+          </div>
+          <div className="support-message-list">
+            {currentTicketDetail.messages.map((message) => <article className={`support-message ${message.author_type === "staff" ? "is-staff" : ""} ${message.is_internal ? "is-internal" : ""}`} key={message.id}>
+              <header><strong>{message.is_internal ? "Internal note" : message.author_type === "staff" ? "Support team" : "Workspace member"}</strong><time>{displayDate(message.created_at)}</time></header>
+              <p>{message.body}</p>
+              {message.delivery_status === "awaiting_workspace_email" && <small>Email notification pending Workspace setup.</small>}
+            </article>)}
+          </div>
+
+          {canManage && <section className="support-ai-panel" aria-label="AI ticket assistance">
+            <div className="support-ai-heading"><div><strong>AI assistance</strong><p>Drafts are private to admins and are never sent automatically.</p></div><button className="button button-secondary button-compact" type="button" disabled={!aiAvailable || generatingDraft} onClick={() => void generateAIDraft()}>{generatingDraft ? "Drafting…" : currentTicketDetail.ai_draft ? "Refresh draft" : "Summarize and draft"}</button></div>
+            {!aiAvailable && <p className="support-muted">AI drafts are disabled until an approved provider and server-side credentials are configured.</p>}
+            {currentTicketDetail.ai_draft && <>
+              <div className="support-ai-summary"><span>Summary</span><p>{currentTicketDetail.ai_draft.summary}</p></div>
+              <div className="support-ai-draft"><div><span>Reply draft</span><span className={`ai-review-status ai-${currentTicketDetail.ai_draft.status}`}>{currentTicketDetail.ai_draft.status.replaceAll("_", " ")}</span></div><p>{currentTicketDetail.ai_draft.reply_draft}</p>
+                {currentTicketDetail.ai_draft.status === "pending_review" && <div className="support-ai-review-actions"><button type="button" onClick={() => void reviewAIDraft("approved")}>Approve for editing</button><button type="button" onClick={() => void reviewAIDraft("rejected")}>Reject draft</button></div>}
+              </div>
+            </>}
+          </section>}
+
+          {currentTicketDetail.ticket.status !== "closed" && canCreate && <form className="support-reply-form" onSubmit={sendMessage}>
+            <label htmlFor="support-reply">{canManage ? "Reply to the customer" : "Add a message"}</label>
+            <textarea id="support-reply" aria-label="Reply message" value={replyText} onChange={(event) => setReplyText(event.target.value)} maxLength={10000} rows={4} placeholder="Write a clear reply or add details to the request." required />
+            {canManage && <label className="support-internal-toggle"><input type="checkbox" checked={internalNote} onChange={(event) => setInternalNote(event.target.checked)} /> Add as an internal note only</label>}
+            {canManage && !internalNote && !workspaceEmailConfigured && <p className="support-muted">Replies are saved to the ticket. Email delivery is pending Workspace domain and mailbox setup.</p>}
+            <button className="button button-primary button-compact" type="submit" disabled={sending || !replyText.trim()}>{sending ? "Sending…" : internalNote ? "Add internal note" : canManage ? "Send reply" : "Send message"}</button>
+          </form>}
+          {currentTicketDetail.ticket.status === "closed" && <p className="support-muted">This request is closed. An owner or admin can reopen it if more help is needed.</p>}
+        </>}
+      </section>
+
+      <aside className="support-intake-column">
+        <div className="support-column-heading"><div><h2>New request</h2><p>Share enough detail to help your team investigate.</p></div></div>
+        {!canCreate && <p className="support-muted">Viewer access is read-only. Ask a workspace admin to submit a support request.</p>}
+        {canCreate && <form className="support-intake-form" onSubmit={submitTicket}>
+          <label htmlFor="support-subject">Subject</label><input id="support-subject" value={subject} onChange={(event) => setSubject(event.target.value)} maxLength={160} placeholder="What do you need help with?" required />
+          <label htmlFor="support-category">Category</label><select id="support-category" value={category} onChange={(event) => setCategory(event.target.value)}><option value="general">General question</option><option value="billing">Billing</option><option value="bug">Bug or unexpected result</option><option value="security">Security concern</option></select>
+          <label htmlFor="support-message">Details</label><textarea id="support-message" value={newTicketMessage} onChange={(event) => setNewTicketMessage(event.target.value)} maxLength={10000} rows={5} placeholder="What happened, and what did you expect?" required />
+          <button className="button button-primary button-compact" type="submit" disabled={creating || !subject.trim() || !newTicketMessage.trim()}>{creating ? "Creating…" : "Create support request"}</button>
+        </form>}
+        <p className="support-privacy-note">Only authenticated workspace members can create requests. Do not include passwords, API keys, or payment details.</p>
+      </aside>
+    </div>
+  </div>;
+}

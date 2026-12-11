@@ -4,7 +4,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /opt/sturdy
-COPY runner.py /opt/sturdy/runner.py
-
+COPY runner.py ./runner.py
 USER 65534:65534
 ENTRYPOINT ["python", "-I", "/opt/sturdy/runner.py"]

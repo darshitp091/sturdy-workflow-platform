@@ -1,9 +1,22 @@
 import Link from "next/link";
 
+export function BrandMark({ className = "" }: { className?: string }) {
+  return (
+    <span className={`brand-symbol ${className}`.trim()} aria-hidden="true">
+      <svg className="brand-glyph" viewBox="0 0 32 32" fill="none">
+        <path d="M7 9h5.5a4.5 4.5 0 0 1 4.5 4.5v5a4.5 4.5 0 0 0 4.5 4.5H25" />
+        <circle cx="7" cy="9" r="2.2" />
+        <circle cx="17" cy="13.5" r="2.2" />
+        <circle cx="25" cy="23" r="2.2" />
+      </svg>
+    </span>
+  );
+}
+
 export function Brand() {
   return (
     <Link className="brand-lockup" href="/" aria-label="Sturdy home">
-      <span className="brand-symbol" aria-hidden="true"><i /><i /><i /></span>
+      <BrandMark />
       <span>sturdy</span>
     </Link>
   );
@@ -14,13 +27,14 @@ export function SiteHeader() {
     <header className="site-header content-width">
       <Brand />
       <nav className="site-nav" aria-label="Main navigation">
-        <Link href="/#product">Product</Link>
+        <Link href="/product">Product</Link>
+        <Link href="/#use-cases">Use cases</Link>
         <Link href="/pricing">Pricing</Link>
         <Link href="/security">Security</Link>
       </nav>
       <div className="site-auth-links">
         <Link href="/login">Sign in</Link>
-        <Link className="button button-small" href="/signup">Get started</Link>
+        <Link className="button button-small" href="/signup">Start building</Link>
       </div>
     </header>
   );
@@ -29,10 +43,17 @@ export function SiteHeader() {
 export function SiteFooter() {
   return (
     <footer className="site-footer content-width">
-      <Brand />
-      <p>Automation you can trust with the work that matters.</p>
-      <div><Link href="/pricing">Pricing</Link><Link href="/security">Security</Link><Link href="/login">Sign in</Link></div>
-      <small>© {new Date().getFullYear()} Sturdy</small>
+      <div className="footer-brand">
+        <Brand />
+        <p>Automation you can trust with the work that matters.</p>
+        <small>© {new Date().getFullYear()} Sturdy</small>
+      </div>
+      <div className="footer-columns">
+        <section className="footer-group"><h2>Product</h2><Link href="/product">Product overview</Link><Link href="/pricing">Pricing</Link><Link href="/signup">Get started</Link></section>
+        <section className="footer-group"><h2>Company</h2><Link href="/security">Security</Link><span>About Sturdy <small>Coming soon</small></span></section>
+        <section className="footer-group"><h2>Resources</h2><Link href="/login">Sign in</Link><span>Documentation <small>Coming soon</small></span></section>
+        <section className="footer-group"><h2>Legal</h2><span>Privacy policy <small>Coming soon</small></span><span>Terms of service <small>Coming soon</small></span></section>
+      </div>
     </footer>
   );
 }

@@ -33,7 +33,11 @@
     ".next/types/**/*.ts",
     "**/*.ts",
     "**/*.tsx",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".next-workflow-test/types/**/*.ts",
+    ".next-workflow-test/dev/types/**/*.ts",
+    ".next-integration-browser-check/types/**/*.ts",
+    ".next-integration-browser-check/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"
