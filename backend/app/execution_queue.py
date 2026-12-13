@@ -20,7 +20,8 @@ def get_execution_queue() -> Queue:
     try:
         connection = Redis.from_url(settings.redis_url, socket_connect_timeout=3, socket_timeout=3)
         connection.ping()
-        if not Worker.all(connection=connection):
+        workers = Worker.all(connection=connection)
+        if not any(QUEUE_NAME in worker.queue_names() for worker in workers):
             raise HTTPException(status_code=503, detail="No execution worker is connected.")
     except (RedisError, ValueError) as error:
         raise HTTPException(status_code=503, detail="The execution queue is unavailable.") from error
