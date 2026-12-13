@@ -137,6 +137,25 @@ class SupportAIDraftRequest(BaseModel):
     workspace_id: UUID
 
 
+class AIWorkflowDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: UUID
+    prompt: str = Field(min_length=1, max_length=2000)
+    max_drafts: int = Field(default=1, ge=1, le=3)
+    ai_disclosure_accepted: Literal[True]
+
+    @field_validator("prompt", mode="before")
+    @classmethod
+    def normalize_prompt(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            normalized = value.strip()
+            if not normalized:
+                raise ValueError("Describe the automation you want to draft.")
+            return normalized
+        return value
+
+
 class SupportAIDraftReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -16,6 +16,16 @@ for _node_type, _operation in PROVIDER_OPERATIONS.items():
     WORKFLOW_OPERATIONS.setdefault(_operation["provider"], []).append({"type": _node_type, "title": _operation["title"]})
 
 
+def restricted_egress_ready(settings: Any | None = None) -> bool:
+    settings = settings or get_settings()
+    return bool(
+        settings.execution_egress_enabled
+        and len(settings.egress_proxy_signing_key) >= 32
+        and settings.nango_api_key
+        and settings.execution_docker_network == "sturdy-jobs"
+    )
+
+
 async def nango_request(
     method: str,
     path: str,
@@ -76,12 +86,7 @@ def _integration_key(integration: dict[str, Any]) -> str | None:
 
 async def list_provider_catalog() -> list[dict[str, Any]]:
     settings = get_settings()
-    execution_egress_ready = bool(
-        settings.execution_egress_enabled
-        and len(settings.egress_proxy_signing_key) >= 32
-        and settings.nango_api_key
-        and settings.execution_docker_network == "sturdy-jobs"
-    )
+    execution_egress_enabled = restricted_egress_ready(settings)
     providers_response, integrations_response = await asyncio.gather(
         nango_request("GET", "/providers"),
         nango_request("GET", "/integrations"),
@@ -103,7 +108,7 @@ async def list_provider_catalog() -> list[dict[str, Any]]:
         if not isinstance(slug, str) or not slug:
             continue
         slug = slug.lower()
-        operations = WORKFLOW_OPERATIONS.get(slug, []) if execution_egress_ready else []
+        operations = WORKFLOW_OPERATIONS.get(slug, []) if execution_egress_enabled else []
         categories = provider.get("categories", [])
         providers.append({
             "provider": slug,

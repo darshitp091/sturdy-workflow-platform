@@ -9,6 +9,8 @@ from fastapi import HTTPException
 
 from app.auth import AuthContext
 from app.config import get_settings
+from app.email_delivery import EmailDeliveryError, email_delivery_configured, render_support_email, send_resend_email, support_notifications_configured
+from app.service_store import admin_supabase_request
 from app.supabase_client import supabase_request
 
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
@@ -90,7 +92,7 @@ async def list_support_tickets(context: AuthContext, workspace_id: UUID) -> dict
         "role": role,
         "can_manage": role in SUPPORT_STAFF_ROLES,
         "ai_available": _support_ai_ready(),
-        "workspace_email_configured": False,
+        "email_delivery_configured": support_notifications_configured(),
     }
 
 
@@ -103,7 +105,7 @@ async def create_support_ticket(
     category: str,
     message: str,
 ) -> dict[str, Any]:
-    _, role = await _workspace_access(context, workspace_id)
+    workspace, role = await _workspace_access(context, workspace_id)
     if role not in {"owner", "admin", "member"}:
         raise HTTPException(status_code=403, detail="This workspace role cannot create support tickets.")
     subject = subject.strip()
@@ -126,7 +128,42 @@ async def create_support_ticket(
     )
     if not isinstance(result, dict) or not isinstance(result.get("ticket"), dict):
         raise HTTPException(status_code=502, detail="The support ticket could not be saved.")
-    return result
+
+    ticket = result["ticket"]
+    message_row = result.get("message") if isinstance(result.get("message"), dict) else {}
+    stored_message = str(message_row.get("body", message))
+    notifications = {"customer": "not_configured", "support_inbox": "not_configured"}
+    settings = get_settings()
+    if email_delivery_configured():
+        email = context.user.get("email")
+        ticket_url = f"{settings.public_app_url}/support"
+        if isinstance(email, str) and email.strip() and message_row.get("id"):
+            notifications["customer"] = await _send_support_message_email(
+                recipient=email,
+                heading="We received your request",
+                intro=f"Your request to {workspace['name']} has been added to the Sturdy support queue.",
+                subject=str(ticket.get("subject", subject)),
+                message=stored_message,
+                action_url=ticket_url,
+                action_label="View support request",
+                idempotency_key=f"support-ticket:{ticket['id']}:customer:{message_row['id']}",
+                reply_to=settings.support_reply_to or None,
+            )
+        if settings.support_inbox_email.strip() and message_row.get("id"):
+            notifications["support_inbox"] = await _send_support_message_email(
+                recipient=settings.support_inbox_email,
+                heading="A new support request arrived",
+                intro=f"A workspace member opened a request in {workspace['name']}.",
+                subject=str(ticket.get("subject", subject)),
+                message=stored_message,
+                action_url=ticket_url,
+                action_label="Open support queue",
+                idempotency_key=f"support-ticket:{ticket['id']}:inbox:{message_row['id']}",
+                reply_to=str(email) if isinstance(email, str) and email.strip() else None,
+            )
+        else:
+            notifications["support_inbox"] = "not_configured"
+    return {**result, "email_notifications": notifications}
 
 
 async def _ticket_context(
@@ -181,7 +218,7 @@ async def get_support_ticket(context: AuthContext, *, workspace_id: UUID, ticket
         "ai_draft": drafts[0] if drafts else None,
         "can_manage": role in SUPPORT_STAFF_ROLES,
         "ai_available": _support_ai_ready(),
-        "workspace_email_configured": False,
+        "email_delivery_configured": support_notifications_configured(),
     }
 
 
@@ -193,7 +230,7 @@ async def add_support_message(
     body: str,
     internal: bool = False,
 ) -> dict[str, Any]:
-    _, _, role = await _ticket_context(context, workspace_id, ticket_id)
+    workspace, ticket, role = await _ticket_context(context, workspace_id, ticket_id)
     if role == "viewer" or (internal and role not in SUPPORT_STAFF_ROLES):
         raise HTTPException(status_code=403, detail="This workspace role cannot send that message.")
     body = body.strip()
@@ -212,7 +249,97 @@ async def add_support_message(
     )
     if not isinstance(result, dict) or not result.get("id"):
         raise HTTPException(status_code=502, detail="The message could not be saved.")
-    return {"message": result, "email_notification_sent": False}
+
+    message_row = result
+    notification_sent = False
+    if not internal and email_delivery_configured():
+        settings = get_settings()
+        if role in SUPPORT_STAFF_ROLES:
+            delivery_status = "failed"
+            try:
+                author = await admin_supabase_request(f"auth/v1/admin/users/{ticket['created_by']}")
+                user_record = author.get("user", author) if isinstance(author, dict) else {}
+                recipient = user_record.get("email") if isinstance(user_record, dict) else None
+                if isinstance(recipient, str) and recipient.strip():
+                    delivery_status = await _send_support_message_email(
+                        recipient=recipient,
+                        heading="A reply from Sturdy Support",
+                        intro=f"The support team replied to your request in {workspace['name']}.",
+                        subject=str(ticket.get("subject", "Your Sturdy support request")),
+                        message=str(result.get("body", body)),
+                        action_url=f"{settings.public_app_url}/support",
+                        action_label="View reply",
+                        idempotency_key=f"support-message:{result['id']}",
+                        reply_to=settings.support_reply_to or None,
+                    )
+            except HTTPException:
+                delivery_status = "failed"
+
+            try:
+                persisted_message = await supabase_request(
+                    "rest/v1/rpc/mark_support_ticket_message_delivery",
+                    context.access_token,
+                    method="POST",
+                    payload={
+                        "p_workspace_id": str(workspace_id),
+                        "p_ticket_id": str(ticket_id),
+                        "p_message_id": str(result["id"]),
+                        "p_delivery_status": delivery_status,
+                    },
+                )
+                if isinstance(persisted_message, dict):
+                    message_row = persisted_message
+            except HTTPException:
+                message_row = {**result, "delivery_status": delivery_status}
+            notification_sent = delivery_status == "sent"
+        elif settings.support_inbox_email.strip():
+            notification_sent = await _send_support_message_email(
+                recipient=settings.support_inbox_email,
+                heading="A customer added a support message",
+                intro=f"A workspace member replied to a request in {workspace['name']}.",
+                subject=str(ticket.get("subject", "Sturdy support request")),
+                message=str(result.get("body", body)),
+                action_url=f"{settings.public_app_url}/support",
+                action_label="Open support queue",
+                idempotency_key=f"support-member-message:{result['id']}",
+                reply_to=str(context.user.get("email", "")) or None,
+            ) == "sent"
+
+    return {"message": message_row, "email_notification_sent": notification_sent}
+
+
+async def _send_support_message_email(
+    *,
+    recipient: str,
+    heading: str,
+    intro: str,
+    subject: str,
+    message: str,
+    action_url: str,
+    action_label: str,
+    idempotency_key: str,
+    reply_to: str | None = None,
+) -> str:
+    html, text = render_support_email(
+        heading=heading,
+        intro=intro,
+        subject=subject,
+        message=message,
+        action_url=action_url,
+        action_label=action_label,
+    )
+    try:
+        await send_resend_email(
+            to=recipient,
+            subject=f"{heading}: {subject}",
+            html=html,
+            text=text,
+            idempotency_key=idempotency_key,
+            reply_to=reply_to,
+        )
+    except (EmailDeliveryError, ValueError):
+        return "failed"
+    return "sent"
 
 
 async def set_support_ticket_status(

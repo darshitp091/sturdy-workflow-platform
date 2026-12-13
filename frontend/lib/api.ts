@@ -55,6 +55,28 @@ export type Workflow = {
   current_version?: { definition: WorkflowDefinition; version_number: number } | null;
 };
 
+export type SturdyAIStatus = {
+  assistant_name: string;
+  provider: string;
+  available: boolean;
+  operations: { type: string; title: string }[];
+};
+
+export type WorkflowDraft = {
+  name: string;
+  summary: string;
+  definition: WorkflowDefinition;
+  required_setup: string[];
+};
+
+export type WorkflowDraftResponse = {
+  assistant_name: string;
+  message: string;
+  drafts: WorkflowDraft[];
+  auto_saved: false;
+  auto_executed: false;
+};
+
 export type Execution = {
   id: string;
   workflow_id: string;

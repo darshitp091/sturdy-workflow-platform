@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 
-DEFAULT_BASE_URL = "https://sturdy-workflow-platform.vercel.app"
+DEFAULT_BASE_URL = "https://www.usesturdy.online"
 PUBLIC_ROUTES = (
     "/",
     "/product",

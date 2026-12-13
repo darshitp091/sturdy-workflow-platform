@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { useAuth } from "@/components/auth-provider";
@@ -23,13 +24,18 @@ type SupportMessage = {
   author_type: "member" | "staff";
   body: string;
   is_internal: boolean;
-  delivery_status: "not_applicable" | "awaiting_workspace_email" | "sent";
+  delivery_status: "not_applicable" | "pending" | "sent" | "failed";
   created_at: string;
 };
-type SupportOverview = { tickets: SupportTicket[]; role: string; can_manage: boolean; ai_available: boolean; workspace_email_configured: boolean };
+type SupportOverview = { tickets: SupportTicket[]; role: string; can_manage: boolean; ai_available: boolean; email_delivery_configured: boolean };
 type AIDraft = { summary: string; reply_draft: string; status: "pending_review" | "approved" | "rejected"; generated_at: string };
-type TicketDetail = { ticket: SupportTicket; messages: SupportMessage[]; ai_draft: AIDraft | null; can_manage: boolean; ai_available: boolean; workspace_email_configured: boolean };
-type TicketCreated = { ticket: SupportTicket; message: SupportMessage; duplicate: boolean };
+type TicketDetail = { ticket: SupportTicket; messages: SupportMessage[]; ai_draft: AIDraft | null; can_manage: boolean; ai_available: boolean; email_delivery_configured: boolean };
+type TicketCreated = {
+  ticket: SupportTicket;
+  message: SupportMessage;
+  duplicate: boolean;
+  email_notifications?: { customer: string; support_inbox: string };
+};
 
 function displayDate(value: string): string {
   return new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -49,7 +55,7 @@ export default function SupportPage() {
   const [loadedDetailTicketId, setLoadedDetailTicketId] = useState("");
   const [role, setRole] = useState("");
   const [aiAvailable, setAiAvailable] = useState(false);
-  const [workspaceEmailConfigured, setWorkspaceEmailConfigured] = useState(false);
+  const [emailDeliveryConfigured, setEmailDeliveryConfigured] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
   const [ticketLoading, setTicketLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -95,7 +101,7 @@ export default function SupportPage() {
         setTickets(overview.tickets);
         setRole(overview.role);
         setAiAvailable(overview.ai_available);
-        setWorkspaceEmailConfigured(overview.workspace_email_configured);
+        setEmailDeliveryConfigured(overview.email_delivery_configured);
         setSelectedTicketId((current) => current && overview.tickets.some((ticket) => ticket.id === current)
           ? current
           : overview.tickets[0]?.id ?? "");
@@ -158,7 +164,13 @@ export default function SupportPage() {
       setSelectedTicketId(created.ticket.id);
       setTicketLoading(true);
       setTicketListRevision((revision) => revision + 1);
-      setNotice(created.duplicate ? "This support request was already received." : "Support request created. Replies will appear in this ticket.");
+      const inboxNotified = created.email_notifications?.support_inbox === "sent";
+      const customerReceiptSent = created.email_notifications?.customer === "sent";
+      setNotice(created.duplicate
+        ? "This support request was already received."
+        : customerReceiptSent && inboxNotified
+          ? "Support request created. A receipt was emailed, and replies will appear in this ticket."
+          : "Support request saved. Email notifications are not fully configured yet; replies will appear in this ticket.");
     } catch (requestFailure) {
       setError(requestError(requestFailure, "Could not create the support ticket."));
     } finally {
@@ -186,9 +198,15 @@ export default function SupportPage() {
       setTicketLoading(true);
       setDetailRevision((revision) => revision + 1);
       setTicketListRevision((revision) => revision + 1);
-      setNotice(result.message.delivery_status === "awaiting_workspace_email"
-        ? "Reply saved. Email delivery is pending Workspace mail setup."
-        : "Message added to the ticket.");
+      setNotice(result.message.delivery_status === "pending"
+        ? "Reply saved. Email delivery is pending Resend setup."
+        : result.message.delivery_status === "failed"
+          ? "Reply saved to the ticket, but its email could not be sent."
+          : result.message.delivery_status === "sent"
+            ? "Reply sent to the customer by email."
+            : result.email_notification_sent
+              ? "Message added and the support inbox was notified."
+              : "Message added to the ticket.");
     } catch (requestFailure) {
       setError(requestError(requestFailure, "Could not add this message."));
     } finally {
@@ -295,13 +313,15 @@ export default function SupportPage() {
             {currentTicketDetail.messages.map((message) => <article className={`support-message ${message.author_type === "staff" ? "is-staff" : ""} ${message.is_internal ? "is-internal" : ""}`} key={message.id}>
               <header><strong>{message.is_internal ? "Internal note" : message.author_type === "staff" ? "Support team" : "Workspace member"}</strong><time>{displayDate(message.created_at)}</time></header>
               <p>{message.body}</p>
-              {message.delivery_status === "awaiting_workspace_email" && <small>Email notification pending Workspace setup.</small>}
+              {message.delivery_status === "pending" && <small>Email delivery is pending Resend setup.</small>}
+              {message.delivery_status === "failed" && <small>Email delivery failed; this message is still available in the ticket.</small>}
+              {message.delivery_status === "sent" && <small>Email sent to the customer.</small>}
             </article>)}
           </div>
 
           {canManage && <section className="support-ai-panel" aria-label="AI ticket assistance">
-            <div className="support-ai-heading"><div><strong>AI assistance</strong><p>Drafts are private to admins and are never sent automatically.</p></div><button className="button button-secondary button-compact" type="button" disabled={!aiAvailable || generatingDraft} onClick={() => void generateAIDraft()}>{generatingDraft ? "Drafting…" : currentTicketDetail.ai_draft ? "Refresh draft" : "Summarize and draft"}</button></div>
-            {!aiAvailable && <p className="support-muted">AI drafts are disabled until an approved provider and server-side credentials are configured.</p>}
+            <div className="support-ai-heading"><div><strong>Sturdy-v1 support assist</strong><p>Powered by AnyRouter. Drafts are private to admins and are never sent automatically.</p></div><button className="button button-secondary button-compact" type="button" disabled={!aiAvailable || generatingDraft} onClick={() => void generateAIDraft()}>{generatingDraft ? "Drafting…" : currentTicketDetail.ai_draft ? "Refresh draft" : "Summarize and draft"}</button></div>
+            {!aiAvailable && <p className="support-muted">Sturdy-v1 is disabled until the server-side AnyRouter configuration is ready.</p>}
             {currentTicketDetail.ai_draft && <>
               <div className="support-ai-summary"><span>Summary</span><p>{currentTicketDetail.ai_draft.summary}</p></div>
               <div className="support-ai-draft"><div><span>Reply draft</span><span className={`ai-review-status ai-${currentTicketDetail.ai_draft.status}`}>{currentTicketDetail.ai_draft.status.replaceAll("_", " ")}</span></div><p>{currentTicketDetail.ai_draft.reply_draft}</p>
@@ -314,7 +334,7 @@ export default function SupportPage() {
             <label htmlFor="support-reply">{canManage ? "Reply to the customer" : "Add a message"}</label>
             <textarea id="support-reply" aria-label="Reply message" value={replyText} onChange={(event) => setReplyText(event.target.value)} maxLength={10000} rows={4} placeholder="Write a clear reply or add details to the request." required />
             {canManage && <label className="support-internal-toggle"><input type="checkbox" checked={internalNote} onChange={(event) => setInternalNote(event.target.checked)} /> Add as an internal note only</label>}
-            {canManage && !internalNote && !workspaceEmailConfigured && <p className="support-muted">Replies are saved to the ticket. Email delivery is pending Workspace domain and mailbox setup.</p>}
+            {canManage && !internalNote && !emailDeliveryConfigured && <p className="support-muted">Replies are saved to the ticket. Email delivery will start after Resend and the support inbox are configured.</p>}
             <button className="button button-primary button-compact" type="submit" disabled={sending || !replyText.trim()}>{sending ? "Sending…" : internalNote ? "Add internal note" : canManage ? "Send reply" : "Send message"}</button>
           </form>}
           {currentTicketDetail.ticket.status === "closed" && <p className="support-muted">This request is closed. An owner or admin can reopen it if more help is needed.</p>}
@@ -330,7 +350,7 @@ export default function SupportPage() {
           <label htmlFor="support-message">Details</label><textarea id="support-message" value={newTicketMessage} onChange={(event) => setNewTicketMessage(event.target.value)} maxLength={10000} rows={5} placeholder="What happened, and what did you expect?" required />
           <button className="button button-primary button-compact" type="submit" disabled={creating || !subject.trim() || !newTicketMessage.trim()}>{creating ? "Creating…" : "Create support request"}</button>
         </form>}
-        <p className="support-privacy-note">Only authenticated workspace members can create requests. Do not include passwords, API keys, or payment details.</p>
+        <p className="support-privacy-note">Only authenticated workspace members can create requests. Staff may ask Sturdy-v1 to summarize a ticket; selected messages are sent to AnyRouter after best-effort redaction. Avoid passwords, API keys, payment details, and sensitive information. <Link href="/ai-usage">Read the AI use notice.</Link></p>
       </aside>
     </div>
   </div>;

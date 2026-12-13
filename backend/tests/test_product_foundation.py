@@ -66,7 +66,13 @@ def test_product_routes_require_a_bearer_token() -> None:
     async def request_workspaces() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            return await client.get("/workspaces")
+            responses = [
+                await client.get("/workspaces"),
+                await client.get(f"/ai/status?workspace_id={uuid4()}"),
+                await client.post("/ai/workflow-drafts", json={"workspace_id": str(uuid4()), "prompt": "Create a Sturdy workflow", "ai_disclosure_accepted": True}),
+            ]
+            assert [response.status_code for response in responses] == [401, 401, 401]
+            return responses[0]
 
     response = asyncio.run(request_workspaces())
 

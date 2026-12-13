@@ -191,7 +191,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "role": "admin",
                 "can_manage": True,
                 "ai_available": False,
-                "workspace_email_configured": False,
+                "email_delivery_configured": False,
             })
         elif path == "/support/tickets" and request.method == "POST":
             payload = request.post_data_json
@@ -226,7 +226,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "ai_draft": None,
                 "can_manage": True,
                 "ai_available": False,
-                "workspace_email_configured": False,
+                "email_delivery_configured": False,
             })
         elif path == "/support/tickets/support-ticket-1/messages" and request.method == "POST":
             payload = request.post_data_json
@@ -237,7 +237,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "author_type": "staff",
                 "body": payload["body"],
                 "is_internal": internal,
-                "delivery_status": "not_applicable" if internal else "awaiting_workspace_email",
+                "delivery_status": "not_applicable" if internal else "pending",
                 "created_at": CREATED_AT,
             }
             support_messages.append(message)
@@ -498,13 +498,13 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.locator("#support-category").select_option("bug")
         page.locator("#support-message").fill("A test workflow needs a staff reply.")
         page.get_by_role("button", name="Create support request").click()
-        page.get_by_text("Support request created. Replies will appear in this ticket.").wait_for()
+        page.get_by_text("Support request saved. Email notifications are not fully configured yet; replies will appear in this ticket.").wait_for()
         page.get_by_role("heading", name="Workflow support request").wait_for()
         assert page.get_by_role("button", name="Summarize and draft").is_disabled()
         page.get_by_role("textbox", name="Reply message").fill("We are looking into this.")
         page.get_by_role("button", name="Send reply").click()
-        page.get_by_text("Reply saved. Email delivery is pending Workspace mail setup.").wait_for()
-        page.get_by_text("Email notification pending Workspace setup.").wait_for()
+        page.get_by_text("Reply saved. Email delivery is pending Resend setup.").wait_for()
+        page.get_by_text("Email delivery is pending Resend setup.").wait_for()
         page.get_by_role("textbox", name="Reply message").fill("Internal escalation note.")
         page.get_by_role("checkbox", name="Add as an internal note only").check()
         page.get_by_role("button", name="Add internal note").click()

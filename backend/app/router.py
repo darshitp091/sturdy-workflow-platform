@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from starlette.concurrency import run_in_threadpool
 
+from app.ai_workflows import generate_workflow_drafts, get_ai_status
 from app.auth import AuthContext, require_auth
 from app.billing import create_sandbox_checkout, get_billing_status, handle_paddle_webhook
 from app.config import get_settings
@@ -14,8 +15,10 @@ from app.integrations import (
     disconnect_connection,
     list_provider_catalog,
     list_workspace_connections,
+    restricted_egress_ready,
 )
 from app.schemas import (
+    AIWorkflowDraftRequest,
     BillingCheckoutRequest,
     IntegrationConnectRequest,
     IntegrationConnectionCompleteRequest,
@@ -41,6 +44,7 @@ from app.support import (
     set_support_ticket_status,
 )
 from app.supabase_client import supabase_request
+from worker.runner import PROVIDER_OPERATIONS, validate_provider_config
 
 router = APIRouter()
 
@@ -157,6 +161,28 @@ async def post_support_ai_draft(
     context: AuthContext = Depends(require_auth),
 ) -> dict[str, Any]:
     return await generate_support_ai_draft(context, workspace_id=request.workspace_id, ticket_id=ticket_id)
+
+
+@router.get("/ai/status")
+async def get_sturdy_ai_status(
+    workspace_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await get_ai_status(context, workspace_id)
+
+
+@router.post("/ai/workflow-drafts")
+async def post_ai_workflow_drafts(
+    request: AIWorkflowDraftRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await generate_workflow_drafts(
+        context,
+        workspace_id=request.workspace_id,
+        prompt=request.prompt,
+        max_drafts=request.max_drafts,
+        ai_disclosure_accepted=request.ai_disclosure_accepted,
+    )
 
 
 @router.post("/support/tickets/{ticket_id}/ai-draft/review")
@@ -466,14 +492,23 @@ async def execute_workflow(
     definition = WorkflowDefinition.model_validate(versions[0]["definition"])
     if not any(node.type == "trigger.manual" for node in definition.nodes):
         raise HTTPException(status_code=422, detail="Add a manual trigger before running this workflow.")
+    provider_nodes = [node for node in definition.nodes if node.type in PROVIDER_OPERATIONS]
+    if provider_nodes:
+        if not restricted_egress_ready():
+            raise HTTPException(status_code=503, detail="Restricted provider egress is not configured for this deployment.")
+        for node in provider_nodes:
+            try:
+                validate_provider_config(node.type, node.config)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
     unsupported_types = sorted({
         node.type for node in definition.nodes
-        if node.type not in {"trigger.manual", "action.set"}
+        if node.type not in {"trigger.manual", "action.set", *PROVIDER_OPERATIONS}
     })
     if unsupported_types:
         raise HTTPException(
             status_code=422,
-            detail="This execution build supports only Manual trigger and Set a value nodes.",
+            detail="This execution build does not support one or more workflow operations.",
         )
 
     created = await supabase_request(

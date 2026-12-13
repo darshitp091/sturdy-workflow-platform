@@ -52,7 +52,7 @@ export function SiteFooter() {
         <section className="footer-group"><h2>Product</h2><Link href="/product">Product overview</Link><Link href="/pricing">Pricing</Link><Link href="/signup">Get started</Link></section>
         <section className="footer-group"><h2>Company</h2><Link href="/security">Security</Link><span>About Sturdy <small>Coming soon</small></span></section>
         <section className="footer-group"><h2>Resources</h2><Link href="/login">Sign in</Link><span>Documentation <small>Coming soon</small></span></section>
-        <section className="footer-group"><h2>Legal</h2><span>Privacy policy <small>Coming soon</small></span><span>Terms of service <small>Coming soon</small></span></section>
+        <section className="footer-group"><h2>Legal</h2><Link href="/ai-usage">AI use and copyright</Link><span>Privacy policy <small>Coming soon</small></span><span>Terms of service <small>Coming soon</small></span></section>
       </div>
     </footer>
   );

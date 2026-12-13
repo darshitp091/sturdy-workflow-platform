@@ -27,6 +27,11 @@ class Settings:
     paddle_environment: str
     paddle_standard_price_id: str
     paddle_pro_price_id: str
+    resend_api_key: str
+    resend_from: str
+    support_inbox_email: str
+    support_reply_to: str
+    public_app_url: str
     support_ai_enabled: bool
     support_ai_api_key: str
     support_ai_api_url: str
@@ -79,10 +84,15 @@ def get_settings() -> Settings:
         paddle_environment=os.getenv("PADDLE_ENVIRONMENT", "sandbox").strip().lower(),
         paddle_standard_price_id=os.getenv("PADDLE_STANDARD_PRICE_ID", ""),
         paddle_pro_price_id=os.getenv("PADDLE_PRO_PRICE_ID", ""),
+        resend_api_key=os.getenv("RESEND_API_KEY", ""),
+        resend_from=os.getenv("RESEND_FROM", ""),
+        support_inbox_email=os.getenv("SUPPORT_INBOX_EMAIL", ""),
+        support_reply_to=os.getenv("SUPPORT_REPLY_TO", ""),
+        public_app_url=os.getenv("PUBLIC_APP_URL", "https://www.usesturdy.online").rstrip("/"),
         support_ai_enabled=os.getenv("SUPPORT_AI_ENABLED", "false").strip().lower() in {"1", "true", "yes"},
         support_ai_api_key=os.getenv("SUPPORT_AI_API_KEY", ""),
-        support_ai_api_url=os.getenv("SUPPORT_AI_API_URL", "https://api.openai.com/v1").rstrip("/"),
-        support_ai_model=os.getenv("SUPPORT_AI_MODEL", ""),
+        support_ai_api_url=os.getenv("SUPPORT_AI_API_URL", "https://anyrouter.dev/api/v1").rstrip("/"),
+        support_ai_model=os.getenv("SUPPORT_AI_MODEL", "anyrouter/free").strip() or "anyrouter/free",
         sentry_dsn=os.getenv("SENTRY_DSN", ""),
         sentry_environment=os.getenv("SENTRY_ENVIRONMENT", "development"),
         sentry_release=os.getenv("SENTRY_RELEASE", ""),

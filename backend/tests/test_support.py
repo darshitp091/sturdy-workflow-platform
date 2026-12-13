@@ -7,6 +7,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
+import app.email_delivery as email_delivery
 import app.support as support
 from app.auth import AuthContext
 
@@ -67,9 +68,100 @@ def test_ticket_creation_uses_server_resolved_organization_and_idempotency_rpc(m
     assert "organization_id" not in rpc_payload
 
 
+def test_ticket_creation_sends_customer_confirmation_and_support_inbox_notification(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[dict[str, object]] = []
+    message_id = str(uuid4())
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> object:
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID), "name": "Support workspace"}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "member"}]
+        if path == "rest/v1/rpc/create_support_ticket":
+            return {
+                "ticket": {"id": str(TICKET_ID), "subject": "Workflow run failed"},
+                "message": {"id": message_id, "body": "Please help"},
+                "duplicate": False,
+            }
+        raise AssertionError(f"Unexpected request: {path}")
+
+    async def fake_send_resend_email(**kwargs: object) -> str:
+        sent.append(kwargs)
+        return f"email_{len(sent)}"
+
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    monkeypatch.setattr(support, "email_delivery_configured", lambda: True)
+    monkeypatch.setattr(support, "get_settings", lambda: SimpleNamespace(
+        public_app_url="https://www.usesturdy.online",
+        support_reply_to="support@usesturdy.online",
+        support_inbox_email="support@usesturdy.online",
+    ))
+    monkeypatch.setattr(support, "send_resend_email", fake_send_resend_email)
+
+    result = asyncio.run(support.create_support_ticket(
+        member_context(),
+        workspace_id=WORKSPACE_ID,
+        submission_id=uuid4(),
+        subject="Workflow run failed",
+        category="bug",
+        message="Please help",
+    ))
+
+    assert result["email_notifications"] == {"customer": "sent", "support_inbox": "sent"}
+    assert [email["to"] for email in sent] == ["member@example.com", "support@usesturdy.online"]
+    assert sent[0]["idempotency_key"] == f"support-ticket:{TICKET_ID}:customer:{message_id}"
+    assert sent[1]["idempotency_key"] == f"support-ticket:{TICKET_ID}:inbox:{message_id}"
+    assert sent[0]["reply_to"] == "support@usesturdy.online"
+    assert sent[1]["reply_to"] == "member@example.com"
+
+
+def test_ticket_is_saved_and_reports_notification_failures_when_resend_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    message_id = str(uuid4())
+    saved_ticket = {"id": str(TICKET_ID), "subject": "Workflow run failed"}
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> object:
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID), "name": "Support workspace"}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "member"}]
+        if path == "rest/v1/rpc/create_support_ticket":
+            return {
+                "ticket": saved_ticket,
+                "message": {"id": message_id, "body": "Please help"},
+                "duplicate": False,
+            }
+        raise AssertionError(f"Unexpected request: {path}")
+
+    async def fail_resend_email(**kwargs: object) -> str:
+        raise email_delivery.EmailDeliveryError("provider unavailable")
+
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    monkeypatch.setattr(support, "email_delivery_configured", lambda: True)
+    monkeypatch.setattr(support, "get_settings", lambda: SimpleNamespace(
+        public_app_url="https://www.usesturdy.online",
+        support_reply_to="support@usesturdy.online",
+        support_inbox_email="support@usesturdy.online",
+    ))
+    monkeypatch.setattr(support, "send_resend_email", fail_resend_email)
+
+    result = asyncio.run(support.create_support_ticket(
+        member_context(),
+        workspace_id=WORKSPACE_ID,
+        submission_id=uuid4(),
+        subject="Workflow run failed",
+        category="bug",
+        message="Please help",
+    ))
+
+    assert result["ticket"] == saved_ticket
+    assert result["duplicate"] is False
+    assert result["email_notifications"] == {"customer": "failed", "support_inbox": "failed"}
+
+
 def test_duplicate_ticket_submission_returns_existing_ticket_without_recreating_content(monkeypatch: pytest.MonkeyPatch) -> None:
     submission_id = uuid4()
     calls: list[dict[str, object]] = []
+    sent: list[dict[str, object]] = []
 
     async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> object:
         if path == "rest/v1/workspaces":
@@ -78,10 +170,25 @@ def test_duplicate_ticket_submission_returns_existing_ticket_without_recreating_
             return [{"role": "member"}]
         if path == "rest/v1/rpc/create_support_ticket":
             calls.append(kwargs["payload"])
-            return {"ticket": {"id": str(TICKET_ID), "subject": "Original request"}, "message": {"body": "Original message"}, "duplicate": True}
+            return {
+                "ticket": {"id": str(TICKET_ID), "subject": "Original request"},
+                "message": {"id": "original-message-id", "body": "Original message"},
+                "duplicate": True,
+            }
         raise AssertionError(f"Unexpected request: {path}")
 
+    async def fake_send_resend_email(**kwargs: object) -> str:
+        sent.append(kwargs)
+        return "email_original"
+
     monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    monkeypatch.setattr(support, "email_delivery_configured", lambda: True)
+    monkeypatch.setattr(support, "get_settings", lambda: SimpleNamespace(
+        public_app_url="https://www.usesturdy.online",
+        support_reply_to="",
+        support_inbox_email="",
+    ))
+    monkeypatch.setattr(support, "send_resend_email", fake_send_resend_email)
     result = asyncio.run(support.create_support_ticket(
         member_context(), workspace_id=WORKSPACE_ID, submission_id=submission_id,
         subject="Changed retry content", category="general", message="Changed retry message",
@@ -90,6 +197,10 @@ def test_duplicate_ticket_submission_returns_existing_ticket_without_recreating_
     assert result["duplicate"] is True
     assert result["ticket"]["subject"] == "Original request"
     assert calls[0]["p_submission_id"] == str(submission_id)
+    assert len(sent) == 1
+    assert sent[0]["idempotency_key"] == f"support-ticket:{TICKET_ID}:customer:original-message-id"
+    assert "Original message" in sent[0]["text"]
+    assert "Changed retry message" not in sent[0]["text"]
 
 
 def test_ticket_creation_denies_viewers_and_cross_tenant_workspaces(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,7 +254,7 @@ def test_ticket_lookup_is_filtered_by_workspace_and_organization(monkeypatch: py
     assert ticket_query["workspace_id"] == f"eq.{WORKSPACE_ID}"
 
 
-def test_staff_reply_is_saved_without_claiming_email_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_staff_reply_remains_pending_when_resend_is_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, dict[str, object]]] = []
 
     async def fake_ticket_context(context: AuthContext, workspace_id: UUID, ticket_id: UUID) -> tuple[dict[str, object], dict[str, object], str]:
@@ -152,18 +263,116 @@ def test_staff_reply_is_saved_without_claiming_email_delivery(monkeypatch: pytes
     async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> dict[str, object]:
         calls.append((path, kwargs))
         if path == "rest/v1/rpc/add_support_ticket_message":
-            return {"id": str(uuid4()), "body": "We are investigating", "author_type": "staff", "delivery_status": "awaiting_workspace_email"}
+            return {"id": str(uuid4()), "body": "We are investigating", "author_type": "staff", "delivery_status": "pending"}
         raise AssertionError(f"Unexpected request: {path}")
 
     monkeypatch.setattr(support, "_ticket_context", fake_ticket_context)
     monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    monkeypatch.setattr(support, "email_delivery_configured", lambda: False)
     result = asyncio.run(support.add_support_message(
         member_context(), workspace_id=WORKSPACE_ID, ticket_id=TICKET_ID, body="We are investigating"
     ))
 
-    assert result["message"]["delivery_status"] == "awaiting_workspace_email"
+    assert result["message"]["delivery_status"] == "pending"
     assert result["email_notification_sent"] is False
     assert calls[-1][1]["payload"]["p_is_internal"] is False
+
+
+def test_staff_reply_uses_resend_and_marks_message_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    message_id = str(uuid4())
+    calls: list[tuple[str, dict[str, object]]] = []
+    sent: list[dict[str, object]] = []
+
+    async def fake_ticket_context(context: AuthContext, workspace_id: UUID, ticket_id: UUID) -> tuple[dict[str, object], dict[str, object], str]:
+        return (
+            {"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID), "name": "Support workspace"},
+            {"id": str(TICKET_ID), "created_by": str(USER_ID), "subject": "Workflow run failed"},
+            "admin",
+        )
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> dict[str, object]:
+        calls.append((path, kwargs))
+        if path == "rest/v1/rpc/add_support_ticket_message":
+            return {"id": message_id, "body": "We are investigating", "author_type": "staff", "delivery_status": "pending"}
+        if path == "rest/v1/rpc/mark_support_ticket_message_delivery":
+            return {"id": message_id, "delivery_status": kwargs["payload"]["p_delivery_status"]}
+        raise AssertionError(f"Unexpected request: {path}")
+
+    async def fake_admin_supabase_request(path: str, **kwargs: object) -> dict[str, str]:
+        assert path == f"auth/v1/admin/users/{USER_ID}"
+        return {"email": "member@example.com"}
+
+    async def fake_send_resend_email(**kwargs: object) -> str:
+        sent.append(kwargs)
+        return "email_test_123"
+
+    monkeypatch.setattr(support, "_ticket_context", fake_ticket_context)
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    monkeypatch.setattr(support, "admin_supabase_request", fake_admin_supabase_request)
+    monkeypatch.setattr(support, "email_delivery_configured", lambda: True)
+    monkeypatch.setattr(support, "get_settings", lambda: SimpleNamespace(
+        public_app_url="https://www.usesturdy.online",
+        support_reply_to="support@usesturdy.online",
+        support_inbox_email="support@usesturdy.online",
+    ))
+    monkeypatch.setattr(support, "send_resend_email", fake_send_resend_email)
+
+    result = asyncio.run(support.add_support_message(
+        member_context(), workspace_id=WORKSPACE_ID, ticket_id=TICKET_ID, body="We are investigating"
+    ))
+
+    assert result["email_notification_sent"] is True
+    assert result["message"]["delivery_status"] == "sent"
+    assert sent[0]["to"] == "member@example.com"
+    assert sent[0]["idempotency_key"] == f"support-message:{message_id}"
+    assert sent[0]["reply_to"] == "support@usesturdy.online"
+    assert calls[-1][0] == "rest/v1/rpc/mark_support_ticket_message_delivery"
+    assert calls[-1][1]["payload"]["p_delivery_status"] == "sent"
+
+
+def test_failed_staff_reply_email_keeps_message_and_marks_delivery_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    message_id = str(uuid4())
+    delivery_updates: list[str] = []
+
+    async def fake_ticket_context(context: AuthContext, workspace_id: UUID, ticket_id: UUID) -> tuple[dict[str, object], dict[str, object], str]:
+        return (
+            {"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID), "name": "Support workspace"},
+            {"id": str(TICKET_ID), "created_by": str(USER_ID), "subject": "Workflow run failed"},
+            "admin",
+        )
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> dict[str, object]:
+        if path == "rest/v1/rpc/add_support_ticket_message":
+            return {"id": message_id, "body": "We are investigating", "author_type": "staff", "delivery_status": "pending"}
+        if path == "rest/v1/rpc/mark_support_ticket_message_delivery":
+            delivery_updates.append(kwargs["payload"]["p_delivery_status"])
+            return {"id": message_id, "delivery_status": kwargs["payload"]["p_delivery_status"]}
+        raise AssertionError(f"Unexpected request: {path}")
+
+    async def fake_admin_supabase_request(path: str, **kwargs: object) -> dict[str, str]:
+        return {"email": "member@example.com"}
+
+    async def fake_send_resend_email(**kwargs: object) -> str:
+        raise email_delivery.EmailDeliveryError("provider failure")
+
+    monkeypatch.setattr(support, "_ticket_context", fake_ticket_context)
+    monkeypatch.setattr(support, "supabase_request", fake_supabase_request)
+    monkeypatch.setattr(support, "admin_supabase_request", fake_admin_supabase_request)
+    monkeypatch.setattr(support, "email_delivery_configured", lambda: True)
+    monkeypatch.setattr(support, "get_settings", lambda: SimpleNamespace(
+        public_app_url="https://www.usesturdy.online",
+        support_reply_to="support@usesturdy.online",
+        support_inbox_email="support@usesturdy.online",
+    ))
+    monkeypatch.setattr(support, "send_resend_email", fake_send_resend_email)
+
+    result = asyncio.run(support.add_support_message(
+        member_context(), workspace_id=WORKSPACE_ID, ticket_id=TICKET_ID, body="We are investigating"
+    ))
+
+    assert result["email_notification_sent"] is False
+    assert result["message"]["delivery_status"] == "failed"
+    assert delivery_updates == ["failed"]
 
 
 def test_ai_draft_disabled_without_configuration_and_never_sends(monkeypatch: pytest.MonkeyPatch) -> None:
