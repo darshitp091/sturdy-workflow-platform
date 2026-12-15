@@ -3,6 +3,17 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 
 const nextConfig: NextConfig = {
   distDir: process.env.STURDY_NEXT_DIST_DIR ?? ".next",
+  images: {
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "app.nango.dev",
+        port: "",
+        pathname: "/images/template-logos/**",
+        search: "",
+      },
+    ],
+  },
   turbopack: {
     root: process.cwd(),
   },

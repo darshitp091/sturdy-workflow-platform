@@ -24,23 +24,36 @@ def test_catalog_separates_available_connectable_and_workflow_ready(monkeypatch:
     async def fake_nango_request(method: str, path: str, **kwargs: object) -> dict[str, object]:
         if path == "/providers":
             return {"data": [
-                {"name": "slack", "display_name": "Slack", "categories": ["communication"], "auth_mode": "OAUTH2"},
+                {
+                    "name": "slack",
+                    "display_name": "Slack",
+                    "categories": ["communication"],
+                    "auth_mode": "OAUTH2",
+                    "logo_url": "https://app.nango.dev/images/template-logos/slack.svg",
+                },
                 {"name": "notion", "display_name": "Notion", "categories": ["productivity"], "auth_mode": "OAUTH2"},
             ]}
-        return {"data": [{"unique_key": INTEGRATION_ID, "display_name": "Sturdy Slack", "provider": "slack"}]}
+        return {"data": [
+            {
+                "unique_key": INTEGRATION_ID,
+                "display_name": "Sturdy Slack",
+                "provider": "slack",
+                "logo": "http://localhost:3003/images/template-logos/slack.svg",
+            },
+            {"unique_key": "disabled-notion", "provider": "notion", "enabled": False},
+        ]}
 
     monkeypatch.setattr(integrations, "nango_request", fake_nango_request)
     catalog = asyncio.run(integrations.list_provider_catalog())
     providers = {provider["provider"]: provider for provider in catalog}
+    assert set(providers) == {"slack"}, "The workspace catalog must exclude unconfigured and disabled providers."
     slack = providers["slack"]
-    notion = providers["notion"]
 
     assert slack["connectable"] is True
     assert slack["workflow_ready"] is False
     assert slack["runnable_operations"] == []
     assert slack["integrations"] == [{"id": INTEGRATION_ID, "display_name": "Sturdy Slack"}]
-    assert notion["connectable"] is False
-    assert notion["workflow_ready"] is False
+    assert slack["logo_url"] == "https://app.nango.dev/images/template-logos/slack.svg"
 
 
 def test_catalog_advertises_tested_operations_only_when_egress_is_configured(monkeypatch: pytest.MonkeyPatch) -> None:

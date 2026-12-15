@@ -1,6 +1,6 @@
 import asyncio
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 import httpx
@@ -84,6 +84,28 @@ def _integration_key(integration: dict[str, Any]) -> str | None:
     return key if isinstance(key, str) and key else None
 
 
+def _integration_enabled(integration: dict[str, Any]) -> bool:
+    return not (
+        integration.get("enabled") is False
+        or integration.get("is_enabled") is False
+        or integration.get("disabled") is True
+    )
+
+
+def _safe_nango_logo_url(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
+    if parsed.hostname != "app.nango.dev" or not parsed.path.startswith("/images/template-logos/"):
+        return None
+    if any(segment in {".", ".."} for segment in parsed.path.split("/")):
+        return None
+    return f"https://app.nango.dev{parsed.path}"
+
+
 async def list_provider_catalog() -> list[dict[str, Any]]:
     settings = get_settings()
     execution_egress_enabled = restricted_egress_ready(settings)
@@ -91,33 +113,51 @@ async def list_provider_catalog() -> list[dict[str, Any]]:
         nango_request("GET", "/providers"),
         nango_request("GET", "/integrations"),
     )
+    providers_by_slug: dict[str, dict[str, Any]] = {}
+    for provider in _items(providers_response):
+        slug = provider.get("name") or provider.get("provider")
+        if isinstance(slug, str) and slug:
+            providers_by_slug[slug.lower()] = provider
+
     integrations_by_provider: dict[str, list[dict[str, str]]] = {}
+    integration_logos_by_provider: dict[str, list[Any]] = {}
     for integration in _items(integrations_response):
         provider = integration.get("provider")
         integration_key = _integration_key(integration)
-        if not isinstance(provider, str) or not integration_key:
+        if not isinstance(provider, str) or not integration_key or not _integration_enabled(integration):
             continue
-        integrations_by_provider.setdefault(provider.lower(), []).append({
+        provider_slug = provider.lower()
+        integrations_by_provider.setdefault(provider_slug, []).append({
             "id": integration_key,
             "display_name": str(integration.get("display_name") or integration_key),
         })
+        integration_logos_by_provider.setdefault(provider_slug, []).append(integration.get("logo"))
 
     providers = []
-    for provider in _items(providers_response):
-        slug = provider.get("name") or provider.get("provider")
-        if not isinstance(slug, str) or not slug:
-            continue
-        slug = slug.lower()
-        operations = WORKFLOW_OPERATIONS.get(slug, []) if execution_egress_enabled else []
+    for slug, configured_integrations in integrations_by_provider.items():
+        provider = providers_by_slug.get(slug, {})
+        registered_operations = WORKFLOW_OPERATIONS.get(slug, [])
+        operations = registered_operations if execution_egress_enabled else []
         categories = provider.get("categories", [])
+        logo_url = next((
+            safe_logo
+            for value in (
+                *integration_logos_by_provider.get(slug, []),
+                provider.get("logo_url"),
+                provider.get("logo"),
+            )
+            if (safe_logo := _safe_nango_logo_url(value))
+        ), None)
         providers.append({
             "provider": slug,
-            "display_name": str(provider.get("display_name") or slug.replace("-", " ").title()),
+            "display_name": str(provider.get("display_name") or configured_integrations[0]["display_name"] or slug.replace("-", " ").title()),
             "categories": [value for value in categories if isinstance(value, str)] if isinstance(categories, list) else [],
             "auth_mode": str(provider.get("auth_mode") or "Unknown"),
-            "integrations": integrations_by_provider.get(slug, []),
-            "connectable": bool(integrations_by_provider.get(slug)),
+            "logo_url": logo_url,
+            "integrations": configured_integrations,
+            "connectable": True,
             "workflow_ready": bool(operations),
+            "registered_operations": registered_operations,
             "runnable_operations": operations,
         })
     return sorted(providers, key=lambda provider: provider["display_name"].casefold())

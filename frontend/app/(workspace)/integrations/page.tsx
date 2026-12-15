@@ -1,22 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ConnectUI } from "@nangohq/frontend/dist/connectUI.js";
 
 import { useAuth } from "@/components/auth-provider";
-import { apiRequest, type Workspace } from "@/lib/api";
+import { ProviderLogo } from "@/components/provider-logo";
+import { apiRequest, type ProviderCatalogEntry, type Workspace } from "@/lib/api";
 
-type NangoIntegration = { id: string; display_name: string };
-type ProviderCatalogEntry = {
-  provider: string;
-  display_name: string;
-  categories: string[];
-  auth_mode: string;
-  integrations: NangoIntegration[];
-  connectable: boolean;
-  workflow_ready: boolean;
-  runnable_operations: { type: string; title: string }[];
-};
 type WorkspaceConnection = {
   id: string;
   provider: string;
@@ -35,8 +26,28 @@ function formatAuthMode(value: string): string {
   return value.toLowerCase().replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function providerCapabilityCopy(provider: ProviderCatalogEntry): string {
+  const operations = provider.registered_operations ?? provider.runnable_operations;
+  if (!operations.length) {
+    return `Connect ${provider.display_name} through Nango. Sturdy has no runnable workflow steps for this app yet.`;
+  }
+  const operationNames = operations.map((operation) => operation.title).join(", ");
+  return provider.workflow_ready
+    ? `Sturdy workflows can use: ${operationNames}. Connect an account to add these steps.`
+    : `Sturdy has registered: ${operationNames}. Provider execution is currently unavailable, so these steps cannot run yet.`;
+}
+
+function providerWorkflowLabel(provider: ProviderCatalogEntry): string {
+  if (provider.workflow_ready) return "Workflow-ready";
+  return (provider.registered_operations ?? provider.runnable_operations).length
+    ? "Registered · not runnable"
+    : "Connection only";
+}
+
 export default function IntegrationsPage() {
   const { accessToken } = useAuth();
+  const searchParams = useSearchParams();
+  const [searchOverride, setSearchOverride] = useState<string | null>(null);
   const connectUI = useRef<NangoConnectUI | null>(null);
   const connectionCompleted = useRef(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -54,7 +65,6 @@ export default function IntegrationsPage() {
   const [connectingProvider, setConnectingProvider] = useState("");
   const [disconnectingId, setDisconnectingId] = useState("");
   const [confirmDisconnectId, setConfirmDisconnectId] = useState("");
-  const [search, setSearch] = useState("");
   const [integrationSelection, setIntegrationSelection] = useState<Record<string, string>>({});
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [connectionAttempt, setConnectionAttempt] = useState(0);
@@ -116,12 +126,13 @@ export default function IntegrationsPage() {
   }, [accessToken, workspaceId, connectionAttempt]);
 
   const filteredProviders = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return catalog;
-    return catalog.filter((provider) => (
+    const query = (searchOverride ?? searchParams.get("provider") ?? "").trim().toLowerCase();
+    const configuredProviders = catalog.filter((provider) => provider.connectable);
+    if (!query) return configuredProviders;
+    return configuredProviders.filter((provider) => (
       `${provider.display_name} ${provider.provider} ${provider.categories.join(" ")}`.toLowerCase().includes(query)
     ));
-  }, [catalog, search]);
+  }, [catalog, searchOverride, searchParams]);
 
   async function connectProvider(provider: ProviderCatalogEntry, integrationId: string) {
     if (!accessToken || !workspaceId || !canManage || !integrationId || connectingProvider) return;
@@ -220,7 +231,7 @@ export default function IntegrationsPage() {
       <div>
         <p className="section-label">Connected services</p>
         <h1>Integrations</h1>
-        <p>Browse Nango providers and see which ones Sturdy can run today.</p>
+        <p>Only apps configured in Sturdy’s Nango environment appear here. See what each connection enables before linking an account.</p>
       </div>
       <div className="integration-workspace-control">
         <label htmlFor="integration-workspace">Workspace</label>
@@ -263,13 +274,13 @@ export default function IntegrationsPage() {
     {catalogLoading && <div className="integration-loading" role="status">Loading Nango provider catalog…</div>}
     {!catalogLoading && !catalogError && workspaces.length > 0 && <>
       <section className="integration-summary-row" aria-label="Provider status summary">
-        <span><strong>{catalog.length.toLocaleString()}</strong> providers in Nango</span>
-        <span><strong>{catalog.filter((provider) => provider.connectable).length.toLocaleString()}</strong> configured for connection</span>
+        <span><strong>{catalog.filter((provider) => provider.connectable).length.toLocaleString()}</strong> configured apps</span>
+        <span><strong>{connections.length.toLocaleString()}</strong> connected accounts</span>
         <span><strong>{catalog.filter((provider) => provider.workflow_ready).length.toLocaleString()}</strong> workflow-ready in Sturdy</span>
       </section>
       <section className="integration-catalog-tools">
-        <label className="integration-search"><span aria-hidden="true">⌕</span><input aria-label="Search providers" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search Nango providers" /></label>
-        <p>Authorization makes an account available; it does not mean Sturdy has implemented workflow operations for it.</p>
+        <label className="integration-search"><span aria-hidden="true">⌕</span><input aria-label="Search providers" value={searchOverride ?? searchParams.get("provider") ?? ""} onChange={(event) => setSearchOverride(event.target.value)} placeholder="Search configured apps" /></label>
+        <p>Nango securely handles authorization. Sturdy shows runnable actions separately from apps that are connectable only.</p>
       </section>
       {!canManage && selectedWorkspace && <p className="integration-permission-note">Only organization owners and admins can connect or disconnect accounts. You can still browse the catalog.</p>}
       <section className="integration-grid integration-provider-grid" aria-label="Nango provider catalog">
@@ -278,15 +289,15 @@ export default function IntegrationsPage() {
           const integrationId = integrationSelection[provider.provider] || provider.integrations[0]?.id || "";
           return <article className="integration-card provider-card" key={provider.provider}>
             <header className="provider-card-heading">
-              <span className="integration-card-icon provider-brand-mark" aria-hidden="true">{provider.display_name.slice(0, 1).toUpperCase()}</span>
+              <ProviderLogo src={provider.logo_url} name={provider.display_name} className="integration-card-icon provider-brand-mark" />
               <div><strong>{provider.display_name}</strong><small>{provider.categories.slice(0, 2).join(" · ") || "Nango provider"}</small></div>
             </header>
             <div className="provider-status-list">
-              <span className={`provider-status ${provider.connectable ? "provider-connectable" : "provider-catalog-only"}`}>{provider.connectable ? "Connectable" : "Catalog only"}</span>
-              <span className={`provider-status ${provider.workflow_ready ? "provider-ready" : "provider-not-ready"}`}>{provider.workflow_ready ? "Workflow-ready" : "No runnable operations"}</span>
+              <span className="provider-status provider-connectable">Configured · connectable</span>
+              <span className={`provider-status ${provider.workflow_ready ? "provider-ready" : "provider-not-ready"}`}>{providerWorkflowLabel(provider)}</span>
             </div>
-            <p className="provider-card-description">{provider.connectable ? `${provider.integrations.length} configured ${provider.integrations.length === 1 ? "integration" : "integrations"} · ${formatAuthMode(provider.auth_mode)}` : "Available in Nango, but no matching integration is configured yet."}</p>
-            {provider.workflow_ready && <p className="provider-operations">Runnable: {provider.runnable_operations.map((operation) => operation.title).join(", ")}</p>}
+            <p className="provider-card-description">{providerCapabilityCopy(provider)}</p>
+            <p className="provider-operations">{provider.integrations.length} {provider.integrations.length === 1 ? "Nango setup" : "Nango setups"} · {formatAuthMode(provider.auth_mode)}</p>
             {providerConnections.length > 0 && <div className="provider-connected-accounts">
               {providerConnections.map((connection) => <div className="integration-account-row" key={connection.id}>
                 <span className="account-connected-dot" aria-hidden="true" />
@@ -303,7 +314,7 @@ export default function IntegrationsPage() {
           </article>;
         })}
       </section>
-      {!filteredProviders.length && <p className="integration-no-results">No providers match “{search}”. Try a provider name or category.</p>}
+      {!filteredProviders.length && <p className="integration-no-results">No configured apps match “{searchOverride ?? searchParams.get("provider") ?? ""}”. Try another app name or category.</p>}
       <section className="integration-footer-note"><strong>Operation support is explicit</strong><p>Only operations registered and tested in Sturdy will appear as workflow-ready. Other connected providers remain authorization-only until their handlers are implemented.</p></section>
     </>}
   </div>;

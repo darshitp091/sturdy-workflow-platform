@@ -5,8 +5,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { apiRequest, type Execution, type Organization, type Workflow, type Workspace } from "@/lib/api";
+import { ProviderLogo } from "@/components/provider-logo";
+import { apiRequest, type Execution, type Organization, type ProviderCatalogEntry, type Workflow, type Workspace } from "@/lib/api";
 import { formatDate } from "@/lib/api";
+
+type WorkspaceConnection = { provider: string; created_at: string };
+type ConnectionsResponse = { connections: WorkspaceConnection[]; can_manage: boolean };
 
 export default function DashboardPage() {
   const { accessToken } = useAuth();
@@ -15,6 +19,9 @@ export default function DashboardPage() {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [executions, setExecutions] = useState<Execution[]>([]);
+  const [providers, setProviders] = useState<ProviderCatalogEntry[]>([]);
+  const [connections, setConnections] = useState<WorkspaceConnection[]>([]);
+  const [providerCatalogError, setProviderCatalogError] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -40,6 +47,31 @@ export default function DashboardPage() {
     });
     return () => { active = false; };
   }, [accessToken]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    let active = true;
+    apiRequest<ProviderCatalogEntry[]>("/integrations/catalog", accessToken).then((catalog) => {
+      if (active) {
+        setProviders(catalog.filter((provider) => provider.connectable));
+        setProviderCatalogError(false);
+      }
+    }).catch(() => {
+      if (active) setProviderCatalogError(true);
+    });
+    return () => { active = false; };
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!accessToken || !workspaces[0]) return;
+    let active = true;
+    apiRequest<ConnectionsResponse>(`/integrations/connections?workspace_id=${encodeURIComponent(workspaces[0].id)}`, accessToken).then((response) => {
+      if (active) setConnections(response.connections);
+    }).catch(() => {
+      if (active) setConnections([]);
+    });
+    return () => { active = false; };
+  }, [accessToken, workspaces]);
 
   async function createWorkflow() {
     if (!accessToken || !workspaces[0]) return;
@@ -87,6 +119,20 @@ export default function DashboardPage() {
             <article className="metric"><span>Recent runs</span><strong>{executions.length}</strong><small>Latest executions</small></article>
             <article className="metric"><span>Recent successes</span><strong>{successfulRuns}</strong><small>Among the latest runs</small></article>
             <article className="metric metric-plan"><span>Plan</span><strong>{organization?.plan ?? "—"}</strong><small>{organization ? `Trial ends ${formatDate(organization.trial_ends_at)}` : "No billing is active"}</small></article>
+          </section>
+          <section className="panel-section dashboard-apps-section">
+            <div className="section-heading"><div><h2>Apps for your workflows</h2><p>{providers.length ? `${providers.length} apps configured in Nango are available to connect.` : "Nango-configured apps will appear here and in the workflow builder."}</p></div><Link href="/integrations">Manage apps <span aria-hidden="true">↗</span></Link></div>
+            {providerCatalogError
+              ? <div className="empty-inline"><span>Nango apps could not be loaded.</span><Link href="/integrations">Check Integrations</Link></div>
+              : providers.length
+                ? <div className="dashboard-app-grid">{providers.slice(0, 8).map((provider) => {
+                  const connectedCount = connections.filter((connection) => connection.provider === provider.provider).length;
+                  return <Link className="dashboard-app-chip" href={`/integrations?provider=${encodeURIComponent(provider.provider)}`} key={provider.provider}>
+                    <ProviderLogo src={provider.logo_url} name={provider.display_name} className="dashboard-app-logo" />
+                    <span><strong>{provider.display_name}</strong><small>{connectedCount ? `${connectedCount} connected` : "Ready to connect"}</small></span>
+                  </Link>;
+                })}<Link className="dashboard-app-more" href="/integrations">{providers.length > 8 ? `View all ${providers.length} apps` : "View integrations"} <span aria-hidden="true">↗</span></Link></div>
+                : <div className="empty-inline"><span>No enabled Nango apps yet.</span><Link href="/integrations">Open Integrations</Link></div>}
           </section>
           <section className="panel-section">
             <div className="section-heading"><div><h2>Workflows</h2><p>Build and maintain the automations your team depends on.</p></div><Link href="/workflows">All workflows <span aria-hidden="true">↗</span></Link></div>

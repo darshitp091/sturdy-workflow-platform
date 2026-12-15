@@ -86,6 +86,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
     workflow_name = "Canvas test workflow"
     stored_definition = json.loads(json.dumps(definition))
     execution_requests = 0
+    execution_status = "succeeded"
     integration_connections: list[dict[str, object]] = []
     nango_session_requests = 0
     connection_saves: list[dict[str, object]] = []
@@ -124,7 +125,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         )
 
     def mock_api(route: object) -> None:
-        nonlocal current_version_id, workflow_name, stored_definition, execution_requests
+        nonlocal current_version_id, workflow_name, stored_definition, execution_requests, execution_status
         nonlocal nango_session_requests
         nonlocal support_ticket
         request = route.request  # type: ignore[attr-defined]
@@ -153,12 +154,14 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 {
                     "provider": "slack",
                     "display_name": "Slack",
+                    "logo_url": "https://app.nango.dev/images/template-logos/slack.svg",
                     "categories": ["communication"],
                     "auth_mode": "OAUTH2",
                     "integrations": [{"id": "slack-test", "display_name": "Sturdy Slack"}],
                     "connectable": True,
                     "workflow_ready": True,
-                    "runnable_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+                    "registered_operations": [{"type": "action.slack.send_message", "title": "Send a message"}],
+                    "runnable_operations": [{"type": "action.slack.send_message", "title": "Send a message"}],
                 },
                 {
                     "provider": "notion",
@@ -168,6 +171,42 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                     "integrations": [],
                     "connectable": False,
                     "workflow_ready": False,
+                    "registered_operations": [],
+                    "runnable_operations": [],
+                },
+                {
+                    "provider": "google-mail",
+                    "display_name": "Gmail",
+                    "categories": ["email"],
+                    "auth_mode": "OAUTH2",
+                    "integrations": [],
+                    "connectable": False,
+                    "workflow_ready": False,
+                    "registered_operations": [],
+                    "runnable_operations": [],
+                },
+                {
+                    "provider": "google-sheet",
+                    "display_name": "Google Sheets",
+                    "logo_url": "https://app.nango.dev/images/template-logos/google-sheet.svg",
+                    "categories": ["productivity"],
+                    "auth_mode": "OAUTH2",
+                    "integrations": [{"id": "sheets-workspace", "display_name": "Sturdy Sheets"}],
+                    "connectable": True,
+                    "workflow_ready": False,
+                    "registered_operations": [{"type": "action.google_sheets.append_row", "title": "Append row"}],
+                    "runnable_operations": [],
+                },
+                {
+                    "provider": "linear",
+                    "display_name": "Linear",
+                    "logo_url": "https://app.nango.dev/images/template-logos/linear.svg",
+                    "categories": ["project_management"],
+                    "auth_mode": "OAUTH2",
+                    "integrations": [{"id": "linear-workspace", "display_name": "Sturdy Linear"}],
+                    "connectable": True,
+                    "workflow_ready": False,
+                    "registered_operations": [],
                     "runnable_operations": [],
                 },
             ])
@@ -281,7 +320,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             fulfill(route, {
                 "id": EXECUTION_ID,
                 "workflow_id": WORKFLOW_ID,
-                "status": "succeeded",
+                "status": execution_status,
                 "started_at": CREATED_AT,
                 "finished_at": CREATED_AT,
             })
@@ -291,10 +330,10 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "id": "step-test-1",
                 "execution_id": EXECUTION_ID,
                 "node_id": ACTION_ID,
-                "status": "succeeded",
+                "status": execution_status,
                 "input": {"manual": True},
-                "output": {"value": action_node["config"].get("value")},
-                "error": None,
+                "output": {"value": action_node["config"].get("value")} if execution_status == "succeeded" else None,
+                "error": None if execution_status == "succeeded" else {"message": "Simulated failure for editor state coverage."},
                 "started_at": CREATED_AT,
                 "finished_at": CREATED_AT,
             }])
@@ -348,11 +387,14 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.route(f"{api_origin.rstrip('/')}/**", mock_api)
         page.route(f"{supabase_url.rstrip('/')}/auth/v1/**", mock_auth)
         page.route("https://connect.nango.dev/**", mock_connect_ui)
+        page.route("https://app.nango.dev/images/template-logos/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#315bd5"/></svg>'))
         browser_errors: list[str] = []
+        console_errors: list[str] = []
         failed_requests: list[str] = []
         page.on("pageerror", lambda error: browser_errors.append(str(error)))
+        page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
         page.on("requestfailed", lambda request: failed_requests.append(f"{request.method} {request.url}: {request.failure}"))
-        page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="domcontentloaded", timeout=60000)
+        page.goto(f"{base_url.rstrip('/')}/login?next=%2Fworkflows%2F{WORKFLOW_ID}", wait_until="commit", timeout=60000)
         try:
             page.get_by_role("textbox", name="Email address").wait_for(timeout=10000)
         except PlaywrightTimeoutError as error:
@@ -361,11 +403,57 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.locator("#auth-password").fill("not-a-real-password")
         page.get_by_role("button", name="Sign in", exact=True).click()
         page.wait_for_url(re.compile(r".*/workflows/test-workflow$"))
+        page.wait_for_load_state("networkidle", timeout=20000)
+        page.goto(f"{base_url.rstrip('/')}/dashboard", wait_until="domcontentloaded", timeout=60000)
+        page.get_by_role("heading", name="Apps for your workflows").wait_for()
+        assert page.locator(".dashboard-app-chip").count() == 3, "The dashboard should show only configured Nango apps."
+        assert page.locator(".dashboard-app-chip").filter(has_text="Slack").count() == 1
+        assert page.locator(".dashboard-app-chip").filter(has_text="Notion").count() == 0
+        assert page.locator(".dashboard-app-chip img").count() == 3, "Configured app logos should render on the dashboard."
+        page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_load_state("networkidle", timeout=20000)
+        try:
+            page.get_by_role("tab", name="History").click(timeout=10000)
+        except PlaywrightTimeoutError as error:
+            raise AssertionError(f"Workflow sidebar did not render at {page.url}: {page.locator('body').inner_text()}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nConsole errors: {console_errors}\nFailed requests: {failed_requests}") from error
         try:
             page.get_by_text("Graph is executable").wait_for(timeout=10000)
         except PlaywrightTimeoutError as error:
             raise AssertionError(f"Initial workflow validation did not pass. URL: {page.url}\nBody: {page.locator('body').inner_text()}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
-
+        page.get_by_role("tab", name="Build").click()
+        assert page.locator(".node-category").count() == 5, "The node library should group all catalog entries into five sections."
+        trigger_group = page.locator(".node-category").filter(has=page.locator("summary strong").get_by_text("Triggers", exact=True))
+        assert trigger_group.locator(".catalog-item").count() == 5, f"Unexpected trigger nodes: {trigger_group.inner_text()}"
+        logic_group = page.locator(".node-category").filter(has=page.locator("summary strong").get_by_text("Logic & Control", exact=True))
+        data_group = page.locator(".node-category").filter(has=page.locator("summary strong").get_by_text("Data & Transform", exact=True))
+        ai_group = page.locator(".node-category").filter(has=page.locator("summary strong").get_by_text("AI", exact=True))
+        apps_group = page.locator(".node-category").filter(has=page.locator("summary strong").get_by_text("Apps", exact=True))
+        for group in (logic_group, data_group, ai_group, apps_group):
+            if group.get_attribute("open") is None:
+                group.locator("summary").click()
+        assert logic_group.locator(".catalog-item").count() == 9
+        assert data_group.locator(".catalog-item").count() == 11
+        assert ai_group.locator(".catalog-item").count() == 3
+        assert apps_group.locator(".catalog-item").count() == 3, "The Apps group should include only configured providers and Sturdy operations."
+        assert page.locator(".ai-builder-entry").get_attribute("href") == "/workflows#ai-workflow-title"
+        sheets_action = apps_group.locator(".catalog-item").filter(has_text="Google Sheets · Append a row")
+        sheets_action.get_by_text("Coming soon", exact=True).wait_for()
+        assert sheets_action.locator("img").count() == 1, "The provider action should use the configured Nango logo."
+        linear_card = apps_group.locator(".catalog-item").filter(has_text="Linear")
+        assert linear_card.get_attribute("href") == "/integrations?provider=linear", "Connection-only apps should open Integrations, not create fake workflow nodes."
+        assert apps_group.locator(".catalog-item").filter(has_text="Gmail").count() == 0
+        assert apps_group.locator(".catalog-item").filter(has_text="Notion").count() == 0
+        assert apps_group.locator(".catalog-item").filter(has_text="Postgres").count() == 0
+        assert apps_group.locator(".catalog-item").filter(has_text="MySQL").count() == 0
+        page.get_by_role("textbox", name="Search nodes").fill("Calander")
+        page.get_by_text("Showing close matches for Calendar").wait_for()
+        assert page.locator(".catalog-item").filter(has_text="Schedule").count() == 1, "A common calendar typo should find Schedule."
+        page.get_by_role("textbox", name="Search nodes").fill("")
+        page.locator(".catalog-item").filter(has_text="AI Node").click()
+        page.get_by_role("combobox", name="AI provider").select_option("anthropic")
+        page.get_by_role("textbox", name="Model ID").fill("claude-test-model")
+        assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "The draft AI node must remain non-runnable until its adapter is implemented."
+        page.get_by_role("button", name="Delete node").click()
         provider_action = page.locator(".catalog-item").filter(has_text="Send a message")
         try:
             provider_action.wait_for(timeout=10000)
@@ -378,11 +466,13 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_role("link", name="Connect an account").wait_for()
         assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "A provider action without an organization connection must not run."
         page.get_by_role("button", name="Delete node").click()
+        page.get_by_role("tab", name="History").click()
         page.get_by_text("Graph is executable").wait_for()
+        page.get_by_role("tab", name="Build").click()
 
         action_card = page.locator(f'.editor-node[data-node-id="{ACTION_ID}"]')
         before_x = int(action_card.get_attribute("data-position-x") or "0")
-        drag_handle = action_card.get_by_role("button", name=re.compile("Move Set a value"))
+        drag_handle = action_card.get_by_role("button", name=re.compile("Move Edit Fields"))
         bounds = drag_handle.bounding_box()
         assert bounds is not None
         start_x = bounds["x"] + bounds["width"] / 2
@@ -403,9 +493,12 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         assert not run_button.is_enabled(), "A changed workflow must not run before saving."
         assert execution_requests == 0, "Unsaved edits must not enqueue an execution."
 
-        page.locator(".editor-actions").get_by_role("button", name=re.compile("Add node")).click()
-        page.locator(".catalog-item").filter(has_text="Set a value").click()
-        created_card = page.locator(".editor-node").filter(has_text="Set a value").last
+        action_card.locator(".node-inline-add").click()
+        page.get_by_text("Adding after Edit Fields").wait_for()
+        trigger_section = page.locator(".node-category").filter(has=page.locator("summary strong").get_by_text("Triggers", exact=True))
+        assert trigger_section.count() == 0, "Inline add should hide trigger nodes after an existing step."
+        page.locator(".catalog-item").filter(has_text="Edit Fields").click()
+        created_card = page.locator(".editor-node").filter(has_text="Edit Fields").last
         created_id = created_card.get_attribute("data-node-id")
         assert created_id and created_id != ACTION_ID
 
@@ -413,17 +506,23 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_role("button", name="Connect from this node").click()
         page.locator(f'.editor-node[data-node-id="{created_id}"] .node-select-button').click()
         assert page.locator(".workflow-connection").count() == 3, "The connected branch should render three edges."
+        page.get_by_role("tab", name="History").click()
         page.get_by_text("Graph is executable").wait_for()
+        page.get_by_role("tab", name="Build").click()
 
         page.locator(f'.editor-node[data-node-id="{created_id}"] .node-select-button').click()
         page.get_by_role("button", name="Connect from this node").click()
         page.locator(f'.editor-node[data-node-id="{TRIGGER_ID}"] .node-select-button').click()
+        page.get_by_role("tab", name="History").click()
         page.get_by_text("Connections contain a cycle", exact=False).wait_for()
         assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "Cyclic graphs must not run."
+        page.get_by_role("tab", name="Build").click()
 
         page.locator(f'.editor-node[data-node-id="{created_id}"] .node-select-button').click()
         page.get_by_role("button", name="Delete node").click()
+        page.get_by_role("tab", name="History").click()
         page.get_by_text("Graph is executable").wait_for()
+        page.get_by_role("tab", name="Build").click()
         page.get_by_role("button", name="Save version").click()
         page.get_by_text("Saved as a new workflow version.").wait_for()
         assert stored_definition["nodes"][1]["position_x"] != 450, "Dragged positions must be included in the saved definition."
@@ -433,7 +532,13 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         run_button = page.get_by_role("button", name="▶ Run saved version")
         assert run_button.is_enabled(), "A valid saved version should be runnable."
         run_button.click()
-        page.get_by_role("link", name="View run details").click()
+        page.get_by_role("tab", name="History").click()
+        page.locator(".history-run-heading .status-pill").get_by_text("succeeded", exact=True).wait_for()
+        page.locator(".history-run-status").get_by_text("succeeded", exact=True).first.wait_for()
+        page.get_by_role("tab", name="Build").click()
+        assert "editor-node-run-succeeded" in (page.locator(f'.editor-node[data-node-id="{ACTION_ID}"]').get_attribute("class") or ""), "Successful step state should be reflected on the canvas node."
+        page.get_by_role("tab", name="History").click()
+        page.get_by_role("link", name="Open run details").click()
         page.get_by_role("heading", name="Canvas test workflow").wait_for()
         page.get_by_role("region", name="Execution steps").get_by_text("succeeded", exact=True).wait_for()
         page.get_by_text("Output data").click()
@@ -445,13 +550,14 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         except PlaywrightTimeoutError as error:
             raise AssertionError(f"Integrations did not render at {page.url}: {page.locator('body').inner_text()}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
         slack_card = page.locator(".provider-card").filter(has_text="Slack")
-        slack_card.get_by_text("Connectable", exact=True).wait_for()
+        slack_card.get_by_text("Configured · connectable", exact=True).wait_for()
         slack_card.get_by_text("Workflow-ready", exact=True).wait_for()
+        assert slack_card.locator("img").count() == 1, "Configured integrations should display their Nango logo."
+        slack_card.get_by_text("Sturdy workflows can use: Send a message.").wait_for()
         page.get_by_role("textbox", name="Search providers").fill("notion")
         assert page.locator(".provider-card").filter(has_text="Slack").count() == 0
-        notion_card = page.locator(".provider-card").filter(has_text="Notion")
-        notion_card.get_by_text("Catalog only", exact=True).wait_for()
-        assert notion_card.get_by_role("button", name="Connect account").count() == 0
+        assert page.locator(".provider-card").filter(has_text="Notion").count() == 0, "Unconfigured providers must not appear on Integrations."
+        page.get_by_text("No configured apps match", exact=False).wait_for()
         page.get_by_role("textbox", name="Search providers").fill("")
         connect_button = slack_card.get_by_role("button", name="Connect account")
         connect_button.wait_for()
@@ -477,6 +583,12 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_text("Connected account removed from Nango and this workspace.").wait_for()
         assert disconnect_requests == ["connection-record-1"]
         slack_card.get_by_text("Connected account", exact=True).wait_for(state="detached")
+
+        page.goto(f"{base_url.rstrip('/')}/integrations?provider=linear", wait_until="commit", timeout=60000)
+        page.get_by_role("heading", name="Integrations").wait_for()
+        page.get_by_role("textbox", name="Search providers").wait_for()
+        assert page.get_by_role("textbox", name="Search providers").input_value() == "linear"
+        page.locator(".provider-card").filter(has_text="Linear").get_by_text("Configured · connectable", exact=True).wait_for()
 
         page.goto(f"{base_url.rstrip('/')}/settings", wait_until="domcontentloaded", timeout=60000)
         page.get_by_role("heading", name="Settings").wait_for()
@@ -504,7 +616,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_role("textbox", name="Reply message").fill("We are looking into this.")
         page.get_by_role("button", name="Send reply").click()
         page.get_by_text("Reply saved. Email delivery is pending Resend setup.").wait_for()
-        page.get_by_text("Email delivery is pending Resend setup.").wait_for()
+        page.get_by_text("Email delivery is pending Resend setup.", exact=True).wait_for()
         page.get_by_role("textbox", name="Reply message").fill("Internal escalation note.")
         page.get_by_role("checkbox", name="Add as an internal note only").check()
         page.get_by_role("button", name="Add internal note").click()
@@ -513,8 +625,20 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_text("Ticket marked closed.").wait_for()
         assert support_ticket and support_ticket["status"] == "closed"
 
-        page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="domcontentloaded", timeout=60000)
+        execution_status = "failed"
+        page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="commit", timeout=60000)
+        failed_run_button = page.get_by_role("button", name="▶ Run saved version")
+        failed_run_button.wait_for()
+        failed_run_button.click()
+        page.get_by_role("tab", name="History").click()
+        page.locator(".history-run-heading .status-pill").get_by_text("failed", exact=True).wait_for()
+        page.locator(".history-run-status").get_by_text("failed", exact=True).first.wait_for()
+        page.get_by_role("tab", name="Build").click()
+        assert "editor-node-run-failed" in (page.locator(f'.editor-node[data-node-id="{ACTION_ID}"]').get_attribute("class") or ""), "Failed step state should be reflected on the canvas node."
+
+        page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="commit", timeout=60000)
         page.set_viewport_size({"width": 390, "height": 844})
+        page.get_by_role("tab", name="History").click()
         page.get_by_text("Graph is executable").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "The editor must not cause page-level horizontal overflow on mobile."
         assert not browser_errors, f"Unexpected browser errors: {browser_errors}"

@@ -36,6 +36,19 @@ export type Workspace = {
   name: string;
 };
 
+export type ProviderCatalogEntry = {
+  provider: string;
+  display_name: string;
+  logo_url: string | null;
+  categories: string[];
+  auth_mode: string;
+  integrations: { id: string; display_name: string }[];
+  connectable: boolean;
+  workflow_ready: boolean;
+  registered_operations: { type: string; title: string }[];
+  runnable_operations: { type: string; title: string }[];
+};
+
 export type Organization = {
   id: string;
   name: string;
