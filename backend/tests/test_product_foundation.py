@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -7,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.main import app
+import app.router as api_router
 from app.schemas import WorkflowDefinition, WorkflowCreate
 from app.execution_queue import get_execution_queue
 from app.execution_worker import run_in_sandbox
@@ -87,6 +89,25 @@ def test_supabase_request_fails_closed_when_not_configured(monkeypatch: pytest.M
         asyncio.run(supabase_request("rest/v1/workflows", "user-token"))
 
     assert error.value.status_code == 503
+
+
+def test_delete_workflow_uses_guarded_atomic_rpc(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> None:
+        calls.append({"path": path, "access_token": access_token, **kwargs})
+
+    monkeypatch.setattr(api_router, "supabase_request", fake_supabase_request)
+    workflow_id = uuid4()
+    response = asyncio.run(api_router.delete_workflow(workflow_id, SimpleNamespace(access_token="workspace-token")))
+
+    assert response.status_code == 204
+    assert calls == [{
+        "path": "rest/v1/rpc/delete_workflow",
+        "access_token": "workspace-token",
+        "method": "POST",
+        "payload": {"p_workflow_id": str(workflow_id)},
+    }]
 
 
 def test_execution_queue_fails_closed_without_redis(monkeypatch: pytest.MonkeyPatch) -> None:

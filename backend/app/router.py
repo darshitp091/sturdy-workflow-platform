@@ -822,11 +822,10 @@ async def delete_workflow(
     context: AuthContext = Depends(require_auth),
 ) -> Response:
     await supabase_request(
-        "rest/v1/workflows",
+        "rest/v1/rpc/delete_workflow",
         context.access_token,
-        method="DELETE",
-        params={"id": f"eq.{workflow_id}"},
-        prefer="return=minimal",
+        method="POST",
+        payload={"p_workflow_id": str(workflow_id)},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

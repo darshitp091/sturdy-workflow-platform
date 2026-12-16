@@ -2,7 +2,7 @@ create extension if not exists pgtap with schema extensions;
 
 begin;
 
-select plan(43);
+select plan(54);
 
 select has_table('public', 'support_ticket_attachments', 'support attachment metadata table exists');
 select has_table('public', 'organization_invitations', 'organization invitations table exists');
@@ -29,6 +29,10 @@ select ok(not has_table_privilege('authenticated', 'public.organization_invitati
 select ok(has_column_privilege('authenticated', 'public.organization_invitations', 'accepted_at', 'UPDATE'), 'invitees retain only the acceptance-column update privilege');
 select ok(not has_table_privilege('authenticated', 'public.organization_invitations', 'DELETE'), 'authenticated users cannot delete invitations directly');
 select ok(not has_table_privilege('authenticated', 'public.organization_notification_preferences', 'DELETE'), 'users cannot delete notification preferences directly');
+select has_function('public', 'delete_workflow', array['uuid'], 'workflow deletion uses the guarded RPC');
+select is((select prosecdef from pg_proc where oid = 'public.delete_workflow(uuid)'::regprocedure), true, 'workflow deletion RPC runs with its protected owner context');
+select ok(has_function_privilege('authenticated', 'public.delete_workflow(uuid)', 'EXECUTE'), 'authenticated users can request workflow deletion through the RPC');
+select ok(not has_function_privilege('anon', 'public.delete_workflow(uuid)', 'EXECUTE'), 'anonymous users cannot request workflow deletion');
 
 insert into auth.users (id, email)
 values
@@ -43,6 +47,25 @@ values ('00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-0000000
 
 insert into public.workspaces (id, organization_id, name)
 values ('00000000-0000-0000-0000-000000000202', '00000000-0000-0000-0000-000000000201', 'RLS test workspace');
+
+insert into public.workflows (id, organization_id, workspace_id, name)
+values ('00000000-0000-0000-0000-000000000207', '00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000202', 'Workflow delete cascade test');
+
+insert into public.workflow_versions (id, organization_id, workflow_id, version_number, definition, created_by)
+values ('00000000-0000-0000-0000-000000000208', '00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000207', 1, '{"nodes": [], "connections": []}', '00000000-0000-0000-0000-000000000101');
+
+update public.workflows
+set current_version_id = '00000000-0000-0000-0000-000000000208'
+where id = '00000000-0000-0000-0000-000000000207';
+
+insert into public.nodes (id, organization_id, workflow_version_id, node_key, type, config)
+values ('00000000-0000-0000-0000-000000000209', '00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000208', '00000000-0000-0000-0000-000000000212', 'trigger.manual', '{"label": "When I run this"}');
+
+insert into public.executions (id, organization_id, workflow_id, workflow_version_id, status, triggered_by)
+values ('00000000-0000-0000-0000-000000000210', '00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000207', '00000000-0000-0000-0000-000000000208', 'failed', '00000000-0000-0000-0000-000000000101');
+
+insert into public.execution_steps (id, organization_id, execution_id, node_id, status)
+values ('00000000-0000-0000-0000-000000000211', '00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000210', '00000000-0000-0000-0000-000000000209', 'failed');
 
 insert into public.api_keys (id, organization_id, name, key_hash, created_by)
 values ('00000000-0000-0000-0000-000000000205', '00000000-0000-0000-0000-000000000201', 'RLS test key', repeat('a', 64), '00000000-0000-0000-0000-000000000101');
@@ -86,6 +109,25 @@ select is((select role from public.organization_members where organization_id = 
 select is((select count(*)::integer from public.organization_members where user_id = '00000000-0000-0000-0000-000000000103'), 1, 'invited user is not given a separate personal organization');
 select is((select invited_user_id from public.organization_invitations where id = '00000000-0000-0000-0000-000000000206'), '00000000-0000-0000-0000-000000000103'::uuid, 'signup trigger binds the invitation to the matching user');
 select ok((select accepted_at is not null from public.organization_invitations where id = '00000000-0000-0000-0000-000000000206'), 'signup trigger marks the invitation accepted');
+
+set local "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000102';
+select throws_ok(
+    $$select public.delete_workflow('00000000-0000-0000-0000-000000000207'::uuid)$$,
+    '42501',
+    'Workflow not found or access denied.',
+    'unrelated user cannot delete another organization workflow'
+);
+
+set local "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000101';
+select lives_ok(
+    $$select public.delete_workflow('00000000-0000-0000-0000-000000000207'::uuid)$$,
+    'owner can atomically delete a workflow with run history'
+);
+select is((select count(*)::integer from public.workflows where id = '00000000-0000-0000-0000-000000000207'), 0, 'workflow row is deleted');
+select is((select count(*)::integer from public.workflow_versions where workflow_id = '00000000-0000-0000-0000-000000000207'), 0, 'saved versions are deleted with the workflow');
+select is((select count(*)::integer from public.nodes where workflow_version_id = '00000000-0000-0000-0000-000000000208'), 0, 'version nodes are deleted with the workflow');
+select is((select count(*)::integer from public.executions where workflow_id = '00000000-0000-0000-0000-000000000207'), 0, 'execution history is deleted before its versions');
+select is((select count(*)::integer from public.execution_steps where execution_id = '00000000-0000-0000-0000-000000000210'), 0, 'execution steps are deleted with execution history');
 
 reset role;
 select * from finish();

@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { apiRequest, formatDate, type SturdyAIStatus, type Workflow, type WorkflowDraft, type WorkflowDraftResponse, type Workspace } from "@/lib/api";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { apiRequest, formatDate, type Workflow, type Workspace } from "@/lib/api";
 
 export default function WorkflowsPage() {
   const { accessToken } = useAuth();
@@ -14,19 +15,14 @@ export default function WorkflowsPage() {
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [aiStatus, setAIStatus] = useState<SturdyAIStatus | null>(null);
-  const [prompt, setPrompt] = useState("");
-  const [maxDrafts, setMaxDrafts] = useState(1);
-  const [disclosureAccepted, setDisclosureAccepted] = useState(false);
-  const [generating, setGenerating] = useState(false);
-  const [savingDraft, setSavingDraft] = useState<number | null>(null);
-  const [aiError, setAIError] = useState("");
-  const [aiMessage, setAIMessage] = useState("");
-  const [drafts, setDrafts] = useState<WorkflowDraft[]>([]);
   const [workflowQuery, setWorkflowQuery] = useState("");
   const [workflowStatus, setWorkflowStatus] = useState("all");
   const [workflowSort, setWorkflowSort] = useState("updated");
   const [creating, setCreating] = useState(false);
+  const [canDeleteWorkflows, setCanDeleteWorkflows] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Workflow | null>(null);
+  const [deletingWorkflow, setDeletingWorkflow] = useState(false);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     if (!accessToken) return;
@@ -42,11 +38,9 @@ export default function WorkflowsPage() {
         setWorkspaces(availableWorkspaces);
         setWorkflows(items);
         if (availableWorkspaces[0]) {
-          try {
-            const status = await apiRequest<SturdyAIStatus>(`/ai/status?workspace_id=${encodeURIComponent(availableWorkspaces[0].id)}`, token);
-            if (active) setAIStatus(status);
-          } catch {
-            if (active) setAIStatus(null);
+          const memberResult = await apiRequest<{ role: string }>(`/organizations/${encodeURIComponent(availableWorkspaces[0].organization_id)}/members`, token).catch(() => null);
+          if (active) {
+            setCanDeleteWorkflows(Boolean(memberResult && ["owner", "admin"].includes(memberResult.role)));
           }
         }
       } catch (requestError: unknown) {
@@ -59,44 +53,6 @@ export default function WorkflowsPage() {
     return () => { active = false; };
   }, [accessToken]);
 
-  async function generateDrafts(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const workspace = workspaces[0];
-    if (!accessToken || !workspace || !disclosureAccepted || !aiStatus?.available || generating) return;
-    setGenerating(true);
-    setAIError("");
-    setAIMessage("");
-    setDrafts([]);
-    try {
-      const result = await apiRequest<WorkflowDraftResponse>("/ai/workflow-drafts", accessToken, {
-        method: "POST",
-        body: JSON.stringify({ workspace_id: workspace.id, prompt, max_drafts: maxDrafts, ai_disclosure_accepted: disclosureAccepted }),
-      });
-      setAIMessage(result.message);
-      setDrafts(result.drafts);
-    } catch (requestError: unknown) {
-      setAIError(requestError instanceof Error ? requestError.message : "Sturdy-v1 could not create a draft.");
-    } finally {
-      setGenerating(false);
-    }
-  }
-
-  async function saveDraft(draft: WorkflowDraft, index: number) {
-    const workspace = workspaces[0];
-    if (!accessToken || !workspace || savingDraft !== null) return;
-    setSavingDraft(index);
-    setAIError("");
-    try {
-      const workflow = await apiRequest<Workflow>("/workflows", accessToken, {
-        method: "POST",
-        body: JSON.stringify({ workspace_id: workspace.id, name: draft.name, definition: draft.definition }),
-      });
-      router.push(`/workflows/${workflow.id}`);
-    } catch (requestError: unknown) {
-      setAIError(requestError instanceof Error ? requestError.message : "The workflow draft could not be saved.");
-      setSavingDraft(null);
-    }
-  }
 
   async function createWorkflow() {
     const workspace = workspaces[0];
@@ -127,6 +83,23 @@ export default function WorkflowsPage() {
     }
   }
 
+  async function deleteWorkflow() {
+    if (!accessToken || !deleteTarget || deletingWorkflow) return;
+    setDeletingWorkflow(true);
+    setError("");
+    try {
+      await apiRequest<void>(`/workflows/${deleteTarget.id}`, accessToken, { method: "DELETE" });
+      setWorkflows((current) => current.filter((workflow) => workflow.id !== deleteTarget.id));
+      setNotice(`${deleteTarget.name} was deleted.`);
+      setDeleteTarget(null);
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : "Could not delete this workflow.");
+      setDeleteTarget(null);
+    } finally {
+      setDeletingWorkflow(false);
+    }
+  }
+
   const visibleWorkflows = useMemo(() => workflows
     .filter((workflow) => (workflowStatus === "all" || workflow.status === workflowStatus)
       && (!workflowQuery.trim() || workflow.name.toLowerCase().includes(workflowQuery.trim().toLowerCase())))
@@ -136,8 +109,9 @@ export default function WorkflowsPage() {
   [workflows, workflowQuery, workflowSort, workflowStatus]);
 
   return <div className="page-stack">
-    <section className="page-heading-row"><div><p className="section-label">Build and maintain</p><h1>Workflows</h1><p>One place for every automation your team depends on.</p></div><button className="button button-primary" type="button" onClick={() => void createWorkflow()} disabled={creating || !workspaces.length}>{creating ? "Creating…" : "+ New workflow"}</button></section>
+    <section className="page-heading-row workflows-heading"><div><p className="section-label">Build and maintain</p><h1>Workflows</h1><p>One place for every automation your team depends on.</p></div><div className="workflows-heading-actions"><button className="button button-secondary" type="button" onClick={() => void createWorkflow()} disabled={creating || !workspaces.length}>{creating ? "Creating…" : "+ New workflow"}</button><Link className="button button-primary" href="/workflows/new/ai">✳ Build with AI</Link></div></section>
     {error && <div className="inline-alert" role="alert">{error}</div>}
+    {notice && <div className="inline-success" role="status">{notice}</div>}
     <section className="panel-section workflow-list-section">
       <div className="section-heading"><div><h2>Your workflows</h2><p>Find an automation and open it to edit or run a saved version.</p></div></div>
       <div className="workflow-filter-bar" aria-label="Filter and sort workflows">
@@ -147,25 +121,18 @@ export default function WorkflowsPage() {
         <span className="filter-count">{visibleWorkflows.length} workflows</span>
       </div>
       {loading ? <div className="loading-line">Loading workflows…</div> : visibleWorkflows.length ? <div className="workflow-table-wrap"><table className="data-table"><thead><tr><th>Name</th><th>Status</th><th>Version</th><th>Last updated</th><th /></tr></thead><tbody>
-        {visibleWorkflows.map((workflow) => <tr key={workflow.id}><td><Link className="table-primary-link" href={`/workflows/${workflow.id}`}>{workflow.name}</Link></td><td><span className={`status-pill status-${workflow.status}`}>{workflow.status}</span></td><td>{workflow.current_version_id ? "Saved" : "Draft"}</td><td>{formatDate(workflow.updated_at)}</td><td><Link className="workflow-table-action" href={`/workflows/${workflow.id}`}>Open</Link></td></tr>)}
+        {visibleWorkflows.map((workflow) => <tr key={workflow.id}><td><Link className="table-primary-link" href={`/workflows/${workflow.id}`}>{workflow.name}</Link></td><td><span className={`status-pill status-${workflow.status}`}>{workflow.status}</span></td><td>{workflow.current_version_id ? "Saved" : "Draft"}</td><td>{formatDate(workflow.updated_at)}</td><td className="workflow-row-actions"><Link className="workflow-table-action" href={`/workflows/${workflow.id}`}>Open</Link>{canDeleteWorkflows && <details className="workflow-row-menu"><summary aria-label={`More actions for ${workflow.name}`}>⋯</summary><div role="menu"><button type="button" role="menuitem" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); setDeleteTarget(workflow); }}>Delete workflow</button></div></details>}</td></tr>)}
       </tbody></table></div> : workflows.length ? <div className="empty-panel"><h3>No workflows match these filters</h3><p>Try a different name or status.</p></div> : !loading && <div className="empty-panel"><div className="empty-glyph">◇</div><h3>No workflows yet</h3><p>Create a workflow to start automating a process.</p><button className="button button-secondary" type="button" onClick={() => void createWorkflow()} disabled={creating}>{creating ? "Creating…" : "+ New workflow"}</button></div>}
     </section>
-    {!loading && workspaces[0] && (aiStatus?.available ? <section className="ai-workflow-panel" aria-labelledby="ai-workflow-title">
-      <div className="ai-workflow-heading"><div><p className="section-label">Workflow design assistant</p><h2 id="ai-workflow-title">Create a draft with Sturdy-v1</h2><p>Describe a process and review a suggested workflow before saving it.</p></div><span className="ai-provider-badge">AI-assisted drafting</span></div>
-      <div className="ai-workflow-disclosure"><strong>Drafts only, always reviewed.</strong><span>Your prompt is processed by our AI provider and an upstream model. Sturdy does not send connected account credentials, workspace records, or workflow history; do not include secrets or sensitive personal data. Generated drafts are never saved or run automatically.</span><Link href="/ai-usage">Read the AI use notice</Link></div>
-      {aiStatus && <p className="ai-operations-note">Drafts can include: {aiStatus.operations.map((operation) => operation.title).join(", ") || "no runnable workflow steps right now"}.</p>}
-      <form className="ai-workflow-form" onSubmit={generateDrafts}>
-        <label htmlFor="workflow-ai-prompt">What should this automation do?</label>
-        <textarea id="workflow-ai-prompt" maxLength={2000} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Example: Prepare a short lead summary for my team to review." required rows={4} />
-        <div className="ai-workflow-form-actions"><label className="ai-draft-count">Separate drafts<select value={maxDrafts} onChange={(event) => setMaxDrafts(Number(event.target.value))}><option value={1}>1 draft</option><option value={2}>2 drafts</option><option value={3}>3 drafts</option></select></label><span>{prompt.length}/2000 characters</span></div>
-        <label className="ai-consent"><input type="checkbox" checked={disclosureAccepted} onChange={(event) => setDisclosureAccepted(event.target.checked)} /><span>I understand my prompt is processed by an external AI service, and I will not include credentials or sensitive personal data.</span></label>
-        {aiError && <div className="inline-alert" role="alert">{aiError}</div>}
-        {aiMessage && <p className="ai-result-message" role="status">{aiMessage}</p>}
-        <button className="button button-primary" type="submit" disabled={!disclosureAccepted || !prompt.trim() || generating}>{generating ? "Preparing draft…" : "Generate reviewable draft"}</button>
-      </form>
-      {drafts.length > 0 && <div className="ai-draft-list" aria-label="Generated workflow drafts">{drafts.map((draft, index) => <article className="ai-draft-card" key={`${draft.name}-${index}`}><div><span className="ai-draft-tag">Draft {index + 1}</span><h3>{draft.name}</h3><p>{draft.summary}</p></div><ol aria-label="Draft steps">{draft.definition.nodes.map((node) => <li key={node.id}><strong>{String(node.config.label ?? node.type.replace(/[._]/g, " "))}</strong></li>)}</ol>{draft.required_setup.length > 0 && <div className="ai-draft-setup"><strong>Set up before running</strong><ul>{draft.required_setup.map((item) => <li key={item}>{item}</li>)}</ul></div>}<button className="button button-secondary" type="button" onClick={() => void saveDraft(draft, index)} disabled={savingDraft !== null}>{savingDraft === index ? "Saving…" : "Save and review in editor"}</button></article>)}</div>}
-    </section> : <section className="ai-coming-soon-card" aria-label="Workflow design assistant">
-      <span className="ai-coming-soon-label">Coming soon</span><div><strong>Describe a workflow in plain language</strong><p>AI-assisted drafting is not available yet. You can build and save workflows in the editor.</p></div><Link href="/ai-usage">Learn about AI-assisted features</Link>
-    </section>)}
+    <Link className="workflows-ai-entry" href="/workflows/new/ai"><span className="workflows-ai-entry-icon" aria-hidden="true">✳</span><span><strong>Build a workflow with AI</strong><small>Describe the outcome and review an editable draft in the canvas.</small></span><span className="workflows-ai-entry-cta">Open AI builder <span aria-hidden="true">↗</span></span></Link>
+    {deleteTarget && <ConfirmDialog
+      title="Delete workflow"
+      description={`“${deleteTarget.name}” and its saved versions and run history will be permanently deleted. This can’t be undone.`}
+      confirmLabel="Delete workflow"
+      busyLabel="Deleting…"
+      busy={deletingWorkflow}
+      onCancel={() => setDeleteTarget(null)}
+      onConfirm={() => { void deleteWorkflow(); }}
+    />}
   </div>;
 }

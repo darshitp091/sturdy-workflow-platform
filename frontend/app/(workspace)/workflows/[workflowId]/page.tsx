@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, PointerEvent } from "react";
 import { ConnectUI } from "@nangohq/frontend/dist/connectUI.js";
 
 import { useAuth } from "@/components/auth-provider";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ProviderLogo } from "@/components/provider-logo";
-import { apiRequest, normalizeWorkflowDefinition, type Execution, type ExecutionStep, type ProviderCatalogEntry, type Workflow, type WorkflowDefinition, type WorkflowNode } from "@/lib/api";
+import { apiRequest, normalizeWorkflowDefinition, type Execution, type ExecutionStep, type ProviderCatalogEntry, type Workflow, type WorkflowDefinition, type WorkflowDraftResponse, type WorkflowNode } from "@/lib/api";
 import { matchesNodeSearch, nodeCategories, suggestNodeSearch, workflowNodeCatalog, type NodeAvailability, type NodeCategory, type WorkflowNodeCatalogItem } from "@/lib/workflow-node-catalog";
 
 const emptyDefinition: WorkflowDefinition = { nodes: [], connections: [] };
@@ -80,6 +81,29 @@ function buildWorkflowCatalog(providers: ProviderCatalogEntry[]): WorkflowNodeCa
     });
   });
   return [...nonAppNodeCatalog, ...appNodes];
+}
+
+function nodeSubgroup(node: WorkflowNodeCatalogItem): string {
+  if (node.category === "Apps") {
+    const categories = `${node.title} ${(node.searchTerms ?? []).join(" ")}`.toLowerCase();
+    if (/developer|dev tools|github|gitlab|database|postgres|mysql/.test(categories)) return "Dev Tools";
+    if (/finance|payment|accounting|stripe/.test(categories)) return "Finance";
+    if (/crm|salesforce|hubspot|pipedrive/.test(categories)) return "CRM";
+    if (/communication|messaging|chat|slack|discord|telegram/.test(categories)) return "Communication";
+    if (/productivity|project management|document|notion|airtable|google/.test(categories)) return "Productivity";
+    return "Other apps";
+  }
+  if (node.category === "Triggers") return node.type === "trigger.manual" ? "Manual start" : "Events and schedules";
+  if (node.category === "Logic & Control") {
+    if (["logic.if", "logic.switch", "logic.filter"].includes(node.type)) return "Branches and conditions";
+    if (["logic.merge", "logic.loop", "logic.aggregate"].includes(node.type)) return "Items and batches";
+    return "Pauses and outcomes";
+  }
+  if (node.category === "Data & Transform") {
+    if (["action.set", "data.rename_fields", "data.sort", "data.limit", "data.split_out"].includes(node.type)) return "Shape and organize data";
+    return "Requests and parsing";
+  }
+  return node.type === "ai.memory" ? "Context and memory" : "Models and agents";
 }
 
 function nodeLabel(node: WorkflowNode): string {
@@ -217,11 +241,15 @@ function validateDefinition(
 
 export default function WorkflowEditorPage() {
   const params = useParams<{ workflowId: string }>();
-  const { accessToken } = useAuth();
+  const router = useRouter();
+  const { accessToken, user } = useAuth();
   const canvasRef = useRef<HTMLDivElement>(null);
   const nodeDrag = useRef<NodeDrag | null>(null);
   const connectUI = useRef<NangoConnectUI | null>(null);
   const connectionCompleted = useRef(false);
+  const aiBuildStartedFor = useRef<string | null>(null);
+  const aiBuildCancelled = useRef(false);
+  const activeWorkflowId = useRef(params.workflowId);
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
   const [definition, setDefinition] = useState<WorkflowDefinition>(emptyDefinition);
   const [versions, setVersions] = useState<{ id: string; version_number: number; created_at: string }[]>([]);
@@ -240,6 +268,11 @@ export default function WorkflowEditorPage() {
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
   const [connectingProvider, setConnectingProvider] = useState("");
+  const [deleteWorkflowOpen, setDeleteWorkflowOpen] = useState(false);
+  const [deletingWorkflow, setDeletingWorkflow] = useState(false);
+  const [aiBuildState, setAIBuildState] = useState<"idle" | "generating" | "building" | "complete" | "error">("idle");
+  const [aiBuildingNodeId, setAIBuildingNodeId] = useState<string | null>(null);
+  const [aiBuildMessage, setAIBuildMessage] = useState("");
   const [adding, setAdding] = useState(false);
   const [runConnectionWarning, setRunConnectionWarning] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -255,7 +288,38 @@ export default function WorkflowEditorPage() {
   });
   const [searchQuery, setSearchQuery] = useState("");
   const [name, setName] = useState("");
+  const [recentNodeTypes, setRecentNodeTypes] = useState<string[]>([]);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const recordNodeUsage = useCallback((type: string) => {
+    if (!user?.id) return;
+    const key = `sturdy:recent-node-types:${user.id}`;
+    const next = [type, ...recentNodeTypes.filter((item) => item !== type)].slice(0, 8);
+    setRecentNodeTypes(next);
+    try { window.localStorage.setItem(key, JSON.stringify(next)); } catch { /* local browser storage may be unavailable */ }
+  }, [recentNodeTypes, user]);
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (!user?.id) { if (active) setRecentNodeTypes([]); return; }
+      try {
+        const recent = JSON.parse(window.localStorage.getItem(`sturdy:recent-node-types:${user.id}`) ?? "[]");
+        if (active) setRecentNodeTypes(Array.isArray(recent) ? recent.filter((type): type is string => typeof type === "string").slice(0, 8) : []);
+      } catch {
+        if (active) setRecentNodeTypes([]);
+      }
+    }, 0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [user?.id]);
+
+  useEffect(() => {
+    activeWorkflowId.current = params.workflowId;
+  }, [params.workflowId]);
+
+  useEffect(() => {
+    aiBuildCancelled.current = false;
+    return () => { aiBuildCancelled.current = true; };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -263,6 +327,52 @@ export default function WorkflowEditorPage() {
       connectUI.current = null;
     };
   }, []);
+
+  const constructWorkflowFromPrompt = useCallback(async (prompt: string) => {
+    if (!accessToken || !workflow) return;
+    const targetWorkflowId = workflow.id;
+    const isCurrentBuild = () => !aiBuildCancelled.current && activeWorkflowId.current === targetWorkflowId;
+    setAIBuildState("generating");
+    setAIBuildMessage("Sturdy-v1 is preparing a draft from the steps it can currently build.");
+    setError("");
+    try {
+      const response = await apiRequest<WorkflowDraftResponse>("/ai/workflow-drafts", accessToken, {
+        method: "POST",
+        body: JSON.stringify({ workspace_id: workflow.workspace_id, prompt, max_drafts: 1, ai_disclosure_accepted: true }),
+      });
+      const draft = response.drafts[0];
+      const nextDefinition = normalizeWorkflowDefinition(draft?.definition);
+      if (!draft || !nextDefinition.nodes.length) throw new Error("The assistant did not return a workflow step. Try a more specific description or build manually.");
+      if (!isCurrentBuild()) return;
+      setName(draft.name);
+      setWorkflow((current) => current ? { ...current, name: draft.name } : current);
+      setDefinition(emptyDefinition);
+      setAIBuildState("building");
+      for (let index = 0; index < nextDefinition.nodes.length; index += 1) {
+        if (!isCurrentBuild()) return;
+        const node = nextDefinition.nodes[index];
+        recordNodeUsage(node.type);
+        setAIBuildingNodeId(node.id);
+        setDefinition({
+          nodes: nextDefinition.nodes.slice(0, index + 1),
+          connections: nextDefinition.connections.filter((connection) =>
+            nextDefinition.nodes.slice(0, index + 1).some((item) => item.id === connection.source)
+            && nextDefinition.nodes.slice(0, index + 1).some((item) => item.id === connection.target)),
+        });
+        setAIBuildMessage(`Adding step ${index + 1} of ${nextDefinition.nodes.length}: ${nodeLabel(node)}.`);
+        await new Promise((resolve) => window.setTimeout(resolve, 420));
+      }
+      if (!isCurrentBuild()) return;
+      setAIBuildingNodeId(null);
+      setAIBuildState("complete");
+      setAIBuildMessage(`${draft.name} is ready to review. Save a version when you’re happy with it.`);
+    } catch (requestError) {
+      if (!isCurrentBuild()) return;
+      setAIBuildingNodeId(null);
+      setAIBuildState("error");
+      setAIBuildMessage(requestError instanceof Error ? requestError.message : "AI drafting isn’t available right now. You can continue building manually.");
+    }
+  }, [accessToken, workflow, recordNodeUsage]);
 
   useEffect(() => {
     if (!accessToken || !params.workflowId) return;
@@ -296,6 +406,28 @@ export default function WorkflowEditorPage() {
     });
     return () => { active = false; };
   }, [accessToken, params.workflowId, loadAttempt]);
+
+  useEffect(() => {
+    if (!workflow || workflow.id !== params.workflowId || !accessToken || aiBuildStartedFor.current === workflow.id) return;
+    const key = `sturdy:ai-build-prompt:${workflow.id}`;
+    const savedPrompt = sessionStorage.getItem(key);
+    if (!savedPrompt) return;
+    sessionStorage.removeItem(key);
+    aiBuildStartedFor.current = workflow.id;
+    const timer = window.setTimeout(() => {
+      try {
+        const request = JSON.parse(savedPrompt) as { prompt?: unknown; workspaceId?: unknown; accepted?: unknown };
+        if (typeof request.prompt !== "string" || request.workspaceId !== workflow.workspace_id || request.accepted !== true) {
+          throw new Error("This AI draft request could not be verified. Continue building manually.");
+        }
+        if (activeWorkflowId.current === workflow.id) void constructWorkflowFromPrompt(request.prompt);
+      } catch (requestError) {
+        setAIBuildState("error");
+        setAIBuildMessage(requestError instanceof Error ? requestError.message : "This AI draft request could not be verified.");
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [accessToken, params.workflowId, workflow, constructWorkflowFromPrompt]);
 
   useEffect(() => {
     if (!accessToken || !latestExecutionId) return;
@@ -348,6 +480,10 @@ export default function WorkflowEditorPage() {
     !(pendingAddSourceId && node.category === "Triggers") &&
     matchesNodeSearch(node, deferredSearchQuery),
   ), [catalogNodes, pendingAddSourceId, deferredSearchQuery]);
+  const recentlyUsedNodes = useMemo(() => recentNodeTypes.map((type) => catalogNodeByType.get(type)).filter((node): node is WorkflowNodeCatalogItem => Boolean(node)), [recentNodeTypes, catalogNodeByType]);
+  const visibleRecentlyUsedNodes = useMemo(() => recentlyUsedNodes.filter((node) =>
+    !(pendingAddSourceId && node.category === "Triggers") && matchesNodeSearch(node, deferredSearchQuery),
+  ), [recentlyUsedNodes, pendingAddSourceId, deferredSearchQuery]);
   const searchSuggestion = useMemo(() => suggestNodeSearch(deferredSearchQuery, catalogNodes), [catalogNodes, deferredSearchQuery]);
   const hasUnsavedChanges = workflow !== null && (
     workflow.name !== name ||
@@ -512,6 +648,7 @@ export default function WorkflowEditorPage() {
     }
   }
 
+
   function addNode(type: string, title: string, position?: { x: number; y: number }, sourceNodeId?: string | null) {
     if (type === "trigger.manual" && trigger?.type === "trigger.manual") {
       setNotice("This workflow already has a manual trigger.");
@@ -551,6 +688,7 @@ export default function WorkflowEditorPage() {
         ? current.connections
         : [...current.connections, { source: previousNode.id, target: newNode.id }],
     }));
+    recordNodeUsage(type);
     setSelectedNodeId(newNode.id);
     setConnectionSourceId(null);
     setPendingAddSourceId(null);
@@ -595,17 +733,36 @@ export default function WorkflowEditorPage() {
     setSelectedNodeId(nodeId);
   }
 
-  function removeSelectedNode() {
-    if (!selectedNode) return;
-    const removedId = selectedNode.id;
+  function removeNode(removedId: string) {
+    if (!definition.nodes.some((node) => node.id === removedId)) return;
     setDefinition((current) => ({
       nodes: current.nodes.filter((node) => node.id !== removedId),
       connections: current.connections.filter((connection) => connection.source !== removedId && connection.target !== removedId),
     }));
-    setSelectedNodeId(null);
-    setConnectionSourceId(null);
+    setSelectedNodeId((current) => current === removedId ? null : current);
+    setConnectionSourceId((current) => current === removedId ? null : current);
+    setPendingAddSourceId((current) => current === removedId ? null : current);
     setRunConnectionWarning(false);
     setNotice("Node removed. Save a version to keep this change.");
+  }
+
+  function removeSelectedNode() {
+    if (selectedNode) removeNode(selectedNode.id);
+  }
+
+  async function deleteCurrentWorkflow() {
+    if (!accessToken || !workflow || deletingWorkflow) return;
+    setDeletingWorkflow(true);
+    setError("");
+    try {
+      await apiRequest<void>(`/workflows/${workflow.id}`, accessToken, { method: "DELETE" });
+      router.push("/workflows");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not delete this workflow.");
+      setDeleteWorkflowOpen(false);
+    } finally {
+      setDeletingWorkflow(false);
+    }
   }
 
   function moveNode(id: string, x: number, y: number) {
@@ -686,6 +843,16 @@ export default function WorkflowEditorPage() {
     setError("");
   }
 
+  function renderCatalogNode(node: WorkflowNodeCatalogItem) {
+    const availability = nodeAvailability(node, runnableNodeTypes, connections);
+    const canAdd = !(node.type === "trigger.manual" && trigger?.type === "trigger.manual");
+    return <button className={`catalog-item catalog-item-${availability}`} type="button" draggable={canAdd} disabled={!canAdd} onDragStart={(event) => startDraggingNode(event, node)} key={node.type} onClick={() => addNode(node.type, node.title, undefined, pendingAddSourceId)} aria-label={`${node.title}, ${availabilityLabel[availability]}${canAdd ? ", add node" : ", already added"}`}>
+      {node.logoUrl ? <ProviderLogo src={node.logoUrl} name={node.title} className="catalog-icon" /> : <span className="catalog-icon" aria-hidden="true">{node.icon}</span>}
+      <span className="catalog-copy"><strong>{node.title}</strong><small>{node.description}</small><span className={`catalog-availability availability-${availability}`}>{availabilityLabel[availability]}</span></span>
+      <span className={`catalog-add ${canAdd ? "" : "catalog-add-disabled"}`} aria-hidden="true">{canAdd ? "＋" : "✓"}</span>
+    </button>;
+  }
+
   if (loading) return <div className="editor-loading" role="status">Opening workflow…</div>;
   if (!workflow) return <section className="editor-unavailable"><Link className="back-link" href="/workflows">← Workflows</Link><div className="empty-glyph" aria-hidden="true">◇</div><h1>We couldn’t open this workflow</h1><p>{error || "The workflow may have been removed or you may not have access to it."}</p><button className="button button-secondary" type="button" onClick={() => { setError(""); setLoading(true); setLoadAttempt((attempt) => attempt + 1); }}>Try again</button></section>;
 
@@ -702,9 +869,16 @@ export default function WorkflowEditorPage() {
         <button className="button button-secondary button-compact" type="button" onClick={() => { setSelectedNodeId(null); setPendingAddSourceId(null); setPanelTab("build"); setAdding(true); }}>＋ Add node</button>
         <button className="button button-secondary button-compact" type="button" onClick={runWorkflow} disabled={runDisabled} title={hasUnsavedChanges ? "Save your changes before running." : !validation.isValid ? "Fix graph issues before running." : !workflow.current_version_id ? "Save a version before running." : missingConnectionNodes.length ? connectionWarning : "Run this saved version."}>{running ? "Queueing…" : "▶ Run saved version"}</button>
         <button className="button button-primary button-compact" type="button" onClick={saveWorkflow} disabled={saving || !hasUnsavedChanges}>{saving ? "Saving…" : "Save version"}</button>
+        {canManageConnections && <details className="editor-more-actions"><summary aria-label="More workflow actions">⋯</summary><div role="menu"><button type="button" role="menuitem" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); setDeleteWorkflowOpen(true); }}>Delete workflow</button></div></details>}
       </div>
     </header>
     {(error || notice) && <div className={error ? "inline-alert editor-alert" : "inline-success editor-alert"} role={error ? "alert" : "status"}>{error || notice}{latestExecutionId && <Link href={`/history/${latestExecutionId}`}>View run details <span aria-hidden="true">↗</span></Link>}</div>}
+    {aiBuildState !== "idle" && <section className={`ai-canvas-progress ai-progress-${aiBuildState}`} role="status" aria-live="polite">
+      <span className="ai-canvas-progress-mark" aria-hidden="true">{aiBuildState === "complete" ? "✓" : aiBuildState === "error" ? "!" : "✳"}</span>
+      <div><strong>{aiBuildState === "generating" ? "Preparing your draft" : aiBuildState === "building" ? "Building on the canvas" : aiBuildState === "complete" ? "Draft ready for review" : "Continue manually"}</strong><span>{aiBuildMessage}</span></div>
+      {aiBuildState === "complete" && <button className="button button-primary button-compact" type="button" onClick={saveWorkflow} disabled={saving || !hasUnsavedChanges}>{saving ? "Saving…" : "Save version"}</button>}
+      {aiBuildState === "error" && <button className="button button-secondary button-compact" type="button" onClick={() => { setError(""); setAdding(true); setPanelTab("build"); }}>Open node library</button>}
+    </section>}
     {runConnectionWarning && <section className="run-connection-warning" role="status" aria-label="Workflow connection requirements">
       <div><strong>{connectionWarning}</strong><span>Connect the accounts below, then save a new version before running.</span></div>
       <div className="run-connection-actions">{missingConnectionNodes.map((node) => <button type="button" key={node.id} onClick={() => { setSelectedNodeId(node.id); setPanelTab("build"); setRunConnectionWarning(false); }}>{`Configure ${nodeLabel(node)}`}</button>)}</div>
@@ -740,7 +914,7 @@ export default function WorkflowEditorPage() {
               const isNodeConfigured = nodeHasConnection(node, descriptor, connections);
               const categoryLabel = descriptor?.category === "Triggers" ? "TRIGGER" : descriptor?.category === "Apps" ? "APP" : descriptor?.category === "AI" ? "AI" : descriptor?.category === "Logic & Control" ? "LOGIC" : "DATA";
               return <article
-                className={`editor-node ${node.type === "trigger.manual" ? "editor-node-trigger" : ""} editor-node-run-${runState} ${selectedNodeId === node.id ? "editor-node-selected" : ""} ${connectionSourceId === node.id ? "editor-node-connection-source" : ""} ${connectionSourceId && connectionSourceId !== node.id ? "editor-node-connect-target" : ""}`}
+                className={`editor-node ${node.type === "trigger.manual" ? "editor-node-trigger" : ""} editor-node-run-${runState} ${selectedNodeId === node.id ? "editor-node-selected" : ""} ${connectionSourceId === node.id ? "editor-node-connection-source" : ""} ${connectionSourceId && connectionSourceId !== node.id ? "editor-node-connect-target" : ""} ${aiBuildingNodeId === node.id ? "editor-node-ai-building" : ""}`}
                 data-node-id={node.id}
                 data-position-x={node.position_x}
                 data-position-y={node.position_y}
@@ -752,11 +926,12 @@ export default function WorkflowEditorPage() {
                   {descriptor?.logoUrl
                     ? <ProviderLogo src={descriptor.logoUrl} name={descriptor.title} className={`editor-node-icon ${node.type === "trigger.manual" ? "" : "editor-node-icon-action"}`} />
                     : <span className={`editor-node-icon ${node.type === "trigger.manual" ? "" : "editor-node-icon-action"}`} aria-hidden="true">{descriptor?.icon ?? "◇"}</span>}
-                  <span className="editor-node-copy"><small>{categoryLabel}</small><strong>{label}</strong><span>{node.type}</span>{isProviderNode && <span className={`editor-node-connection-state ${isNodeConfigured ? "is-configured" : "needs-connection"}`}>{isNodeConfigured ? "Configured" : "Needs connection"}</span>}</span>
+                  <span className="editor-node-copy"><small>{categoryLabel}</small><strong>{label}</strong><span>{node.type}</span>{aiBuildingNodeId === node.id && <span className="ai-node-building-label">Building step…</span>}{isProviderNode && <span className={`editor-node-connection-state ${isNodeConfigured ? "is-configured" : "needs-connection"}`}>{isNodeConfigured ? "Configured" : "Needs connection"}</span>}</span>
                   <span className={`editor-node-state editor-node-state-${runState}`} title={`Execution state: ${runState}`}>{runState === "idle" ? "Idle" : runState === "succeeded" ? "Succeeded" : runState === "failed" ? "Failed" : "Running"}</span>
                 </div>
                 <div className="editor-node-controls">
                   <button className="node-select-button" type="button" aria-pressed={selectedNodeId === node.id} onClick={() => selectNode(node.id)}>{selectedNodeId === node.id ? "Selected" : "Configure"}</button>
+                  <button className="node-delete-button" type="button" aria-label={`Delete ${label}`} title="Delete node" disabled={saving} onClick={() => removeNode(node.id)}>×</button>
                   <button
                     className="node-drag-handle"
                     type="button"
@@ -852,7 +1027,7 @@ export default function WorkflowEditorPage() {
           <div className="builder-heading"><div><p className="section-label">Build</p><h2>Node library</h2></div><span className="runnable-tag">{runnableNodeTypes.size + 2} live</span></div>
           <label className="node-search"><span aria-hidden="true">⌕</span><input aria-label="Search nodes" placeholder="Search nodes" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} /></label>
           {pendingAddSourceId && <div className="inline-add-context" role="status"><span>Adding after <strong>{nodeLabel(nodesById.get(pendingAddSourceId) ?? { id: "", type: "Node", config: {}, position_x: 0, position_y: 0 })}</strong></span><button type="button" onClick={() => setPendingAddSourceId(null)}>Clear</button></div>}
-          <Link className="ai-builder-entry" href="/workflows#ai-workflow-title"><span aria-hidden="true">✧</span><span><strong>Describe what you want built</strong><small>Ask Sturdy-v1 for a reviewable draft</small></span><span aria-hidden="true">↗</span></Link>
+          <Link className="ai-builder-entry" href="/workflows/new/ai"><span aria-hidden="true">✧</span><span><strong>Describe what you want built</strong><small>Ask for a reviewable draft on a dedicated page</small></span><span aria-hidden="true">↗</span></Link>
           <div className="catalog-status-legend" aria-label="Node availability legend">
             <span><i className="catalog-status-dot status-live" />Live</span>
             <span><i className="catalog-status-dot status-needs-connection" />Needs connection</span>
@@ -862,9 +1037,15 @@ export default function WorkflowEditorPage() {
           {!providerCatalogLoaded && !providerCatalogError && <p className="node-library-message" role="status">Loading apps…</p>}
           {searchSuggestion && visibleCatalog.length > 0 && <p className="node-search-suggestion">Showing close matches for <strong>{searchSuggestion}</strong></p>}
           <div className="node-library-list">
+            {visibleRecentlyUsedNodes.length > 0 && <section className="node-recent-section" aria-label="Recently used node types"><div className="node-subgroup-heading"><strong>Recently used</strong><span>{visibleRecentlyUsedNodes.length}</span></div><div className="node-category-items">{visibleRecentlyUsedNodes.map(renderCatalogNode)}</div></section>}
             {nodeCategories.map((category) => {
               const categoryNodes = visibleCatalog.filter((node) => node.category === category);
               if (!categoryNodes.length) return null;
+              const subgroups = new Map<string, WorkflowNodeCatalogItem[]>();
+              categoryNodes.forEach((node) => {
+                const subgroup = nodeSubgroup(node);
+                subgroups.set(subgroup, [...(subgroups.get(subgroup) ?? []), node]);
+              });
               const categoryIcon: Record<NodeCategory, string> = { Triggers: "◷", "Logic & Control": "⑂", "Data & Transform": "◇", AI: "✳", Apps: "⌘" };
               const categoryOpen = Boolean(deferredSearchQuery.trim()) || openCategories[category];
               return <details className="node-category" key={category} open={categoryOpen} onToggle={(event) => {
@@ -872,20 +1053,7 @@ export default function WorkflowEditorPage() {
                 setOpenCategories((current) => ({ ...current, [category]: isOpen }));
               }}>
                 <summary><span className="node-category-mark" aria-hidden="true">{categoryIcon[category]}</span><strong>{category}</strong><span className="node-category-count">{categoryNodes.length}</span></summary>
-                {categoryOpen && <div className="node-category-items">{categoryNodes.map((node) => {
-                  const availability = nodeAvailability(node, runnableNodeTypes, connections);
-                  const canAdd = !(node.type === "trigger.manual" && trigger?.type === "trigger.manual");
-                  const cardContent = <>
-                    {node.logoUrl
-                      ? <ProviderLogo src={node.logoUrl} name={node.title} className="catalog-icon" />
-                      : <span className="catalog-icon" aria-hidden="true">{node.icon}</span>}
-                    <span className="catalog-copy"><strong>{node.title}</strong><small>{node.description}</small>
-                      <span className={`catalog-availability availability-${availability}`}>{availabilityLabel[availability]}</span>
-                    </span>
-                    <span className={`catalog-add ${canAdd ? "" : "catalog-add-disabled"}`} aria-hidden="true">{canAdd ? "＋" : "✓"}</span>
-                  </>;
-                  return <button className={`catalog-item catalog-item-${availability}`} type="button" draggable={canAdd} disabled={!canAdd} onDragStart={(event) => startDraggingNode(event, node)} key={node.type} onClick={() => addNode(node.type, node.title, undefined, pendingAddSourceId)} aria-label={`${node.title}, ${availabilityLabel[availability]}${canAdd ? ", add node" : ", already added"}`}>{cardContent}</button>;
-                })}</div>}
+                {categoryOpen && <div className="node-category-groups">{[...subgroups].map(([subgroup, groupNodes]) => <details className="node-subcategory" key={subgroup} open={categoryOpen}><summary><strong>{subgroup}</strong><span>{groupNodes.length}</span></summary><div className="node-category-items">{groupNodes.map(renderCatalogNode)}</div></details>)}</div>}
               </details>;
             })}
             {providerCatalogLoaded && !catalogNodes.some((node) => node.category === "Apps") && !searchQuery.trim() && <div className="node-library-empty"><strong>No apps are available to add yet.</strong><span>Connect an app in Integrations to see whether it has workflow steps.</span><Link href="/integrations">Browse apps</Link></div>}
@@ -897,5 +1065,14 @@ export default function WorkflowEditorPage() {
         {trigger && <span className="visually-hidden">Trigger node: {nodeLabel(trigger)}</span>}
       </aside>
     </div>
+    {deleteWorkflowOpen && <ConfirmDialog
+      title="Delete workflow"
+      description={`“${workflow.name}” and its saved versions and run history will be permanently deleted. This can’t be undone.`}
+      confirmLabel="Delete workflow"
+      busyLabel="Deleting…"
+      busy={deletingWorkflow}
+      onCancel={() => setDeleteWorkflowOpen(false)}
+      onConfirm={() => { void deleteCurrentWorkflow(); }}
+    />}
   </div>;
 }
