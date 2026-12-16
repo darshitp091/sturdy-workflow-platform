@@ -62,10 +62,11 @@ def run_in_sandbox(
     trigger_payload: dict[str, Any],
     *,
     egress_grant: str | None = None,
+    single_step: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     request_bytes = json.dumps(
-        {"definition": definition, "trigger_payload": trigger_payload},
+        {"definition": definition, "trigger_payload": trigger_payload, "single_step": single_step},
         separators=(",", ":"),
     ).encode("utf-8")
     if len(request_bytes) > MAX_INPUT_BYTES:
@@ -230,8 +231,14 @@ def _create_egress_grant(
     )
 
 
-def run_execution(execution_id: str) -> None:
+def run_execution(
+    execution_id: str,
+    replay_node_id: str | None = None,
+    replay_input: Any = None,
+) -> None:
     UUID(execution_id)
+    if replay_node_id is not None:
+        UUID(replay_node_id)
     store = WorkerStore()
     executions = store.request(
         "GET",
@@ -261,12 +268,20 @@ def run_execution(execution_id: str) -> None:
         if not versions:
             raise RuntimeError("Workflow version was not found.")
         definition = versions[0]["definition"]
+        single_step = None
+        if replay_node_id is not None:
+            replay_node = next((node for node in definition.get("nodes", []) if node.get("id") == replay_node_id), None)
+            if replay_node is None or replay_node.get("type") not in {"action.set", *PROVIDER_OPERATIONS}:
+                raise RuntimeError("The failed workflow step is not available for replay.")
+            definition = {"nodes": [replay_node], "connections": []}
+            single_step = {"node_id": replay_node_id, "input": replay_input}
         egress_grant = _create_egress_grant(store, execution, definition)
         result = run_in_sandbox(
             execution_id,
             definition,
             execution.get("trigger_payload") or {},
             egress_grant=egress_grant,
+            single_step=single_step,
         )
         _save_steps(store, execution, execution["workflow_version_id"], result["steps"])
         store.request(

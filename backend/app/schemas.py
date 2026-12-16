@@ -1,3 +1,4 @@
+import re
 from typing import Any, Literal
 from uuid import UUID
 
@@ -85,6 +86,62 @@ class WorkspaceCreate(BaseModel):
                 raise ValueError("Name must not be blank.")
             return normalized
         return value
+
+
+class OrganizationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            normalized = value.strip()
+            if not normalized:
+                raise ValueError("Organization name must not be blank.")
+            return normalized
+        return value
+
+
+class APIKeyCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            normalized = value.strip()
+            if not normalized:
+                raise ValueError("API key name must not be blank.")
+            return normalized
+        return value
+
+
+class OrganizationInvitationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=254)
+    role: Literal["member", "viewer"] = "member"
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", normalized):
+                raise ValueError("Enter a valid email address.")
+            return normalized
+        return value
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_failure_emails: bool
+    support_update_emails: bool
 
 
 class IntegrationConnectRequest(BaseModel):

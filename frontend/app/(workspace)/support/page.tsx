@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-import { apiRequest, type Workspace } from "@/lib/api";
+import { apiRequest, downloadSupportAttachment, type SupportAttachment, type Workspace, uploadSupportAttachment } from "@/lib/api";
 
 type SupportTicket = {
   id: string;
@@ -29,7 +29,7 @@ type SupportMessage = {
 };
 type SupportOverview = { tickets: SupportTicket[]; role: string; can_manage: boolean; ai_available: boolean; email_delivery_configured: boolean };
 type AIDraft = { summary: string; reply_draft: string; status: "pending_review" | "approved" | "rejected"; generated_at: string };
-type TicketDetail = { ticket: SupportTicket; messages: SupportMessage[]; ai_draft: AIDraft | null; can_manage: boolean; ai_available: boolean; email_delivery_configured: boolean };
+type TicketDetail = { ticket: SupportTicket; messages: SupportMessage[]; attachments: SupportAttachment[]; ai_draft: AIDraft | null; can_manage: boolean; ai_available: boolean; email_delivery_configured: boolean };
 type TicketCreated = {
   ticket: SupportTicket;
   message: SupportMessage;
@@ -66,6 +66,9 @@ export default function SupportPage() {
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState("general");
   const [newTicketMessage, setNewTicketMessage] = useState("");
+  const [newAttachmentFile, setNewAttachmentFile] = useState<File | null>(null);
+  const [threadAttachmentFile, setThreadAttachmentFile] = useState<File | null>(null);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [internalNote, setInternalNote] = useState(false);
   const [submissionId, setSubmissionId] = useState("");
@@ -157,20 +160,35 @@ export default function SupportPage() {
           message: newTicketMessage,
         }),
       });
+      let attachmentPending = false;
+      let retryAttachment: File | null = null;
+      if (newAttachmentFile) {
+        try {
+          await uploadSupportAttachment(created.ticket.id, workspaceId, accessToken, newAttachmentFile);
+        } catch {
+          attachmentPending = true;
+          retryAttachment = newAttachmentFile;
+        }
+        setNewAttachmentFile(null);
+      }
       setSubject("");
       setCategory("general");
       setNewTicketMessage("");
       setSubmissionId("");
       setSelectedTicketId(created.ticket.id);
+      setThreadAttachmentFile(retryAttachment);
       setTicketLoading(true);
       setTicketListRevision((revision) => revision + 1);
+      setDetailRevision((revision) => revision + 1);
       const inboxNotified = created.email_notifications?.support_inbox === "sent";
       const customerReceiptSent = created.email_notifications?.customer === "sent";
-      setNotice(created.duplicate
+      setNotice(attachmentPending
+        ? "Your request was created, but the attachment could not be added. You can retry it from the request conversation."
+        : created.duplicate
         ? "This support request was already received."
         : customerReceiptSent && inboxNotified
           ? "Support request created. A receipt was emailed, and replies will appear in this ticket."
-          : "Support request saved. Email notifications are not fully configured yet; replies will appear in this ticket.");
+          : "Support request created. Track updates in this conversation.");
     } catch (requestFailure) {
       setError(requestError(requestFailure, "Could not create the support ticket."));
     } finally {
@@ -199,7 +217,7 @@ export default function SupportPage() {
       setDetailRevision((revision) => revision + 1);
       setTicketListRevision((revision) => revision + 1);
       setNotice(result.message.delivery_status === "pending"
-        ? "Reply saved. Email delivery is pending Resend setup."
+        ? "Reply saved. Email updates are not available yet."
         : result.message.delivery_status === "failed"
           ? "Reply saved to the ticket, but its email could not be sent."
           : result.message.delivery_status === "sent"
@@ -270,16 +288,49 @@ export default function SupportPage() {
     }
   }
 
+  async function attachFile(ticketId: string, file: File) {
+    if (!accessToken || !workspaceId || uploadingAttachment) return;
+    setUploadingAttachment(true);
+    setError("");
+    try {
+      await uploadSupportAttachment(ticketId, workspaceId, accessToken, file);
+      setThreadAttachmentFile(null);
+      setDetailRevision((revision) => revision + 1);
+      setNotice("Attachment added to the request.");
+    } catch (requestFailure) {
+      setError(requestError(requestFailure, "The attachment could not be added."));
+    } finally {
+      setUploadingAttachment(false);
+    }
+  }
+
+  async function openAttachment(ticketId: string, attachment: SupportAttachment) {
+    if (!accessToken || !workspaceId) return;
+    try {
+      const file = await downloadSupportAttachment(ticketId, attachment.id, workspaceId, accessToken);
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = attachment.file_name;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (requestFailure) {
+      setError(requestError(requestFailure, "The attachment could not be downloaded."));
+    }
+  }
+
   const selectedWorkspace = workspaces.find((item) => item.id === workspaceId);
 
   return <div className="page-stack support-page" aria-busy={workspaceLoading || ticketLoading}>
     <section className="page-heading-row">
-      <div><p className="section-label">Workspace help</p><h1>Support</h1><p>Open a request and keep the conversation with your team.</p></div>
+      <div><p className="section-label">Workspace help</p><h1>Support</h1><p>Open a request and keep the conversation with your team.</p><div className="support-help-links"><strong>Looking for a quick answer?</strong><Link href="/product">Explore how Sturdy works</Link><Link href="/security">Read about security and data handling</Link></div></div>
       {workspaces.length > 1 && <label className="support-workspace-select">Workspace<select aria-label="Support workspace" value={workspaceId} onChange={(event) => {
         setWorkspaceId(event.target.value);
         setTickets([]);
         setTicketDetail(null);
         setSelectedTicketId("");
+        setNewAttachmentFile(null);
+        setThreadAttachmentFile(null);
         setTicketLoading(true);
       }}>{workspaces.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}
     </section>
@@ -293,7 +344,7 @@ export default function SupportPage() {
         {ticketLoading && <p className="support-muted">Loading requests…</p>}
         {!ticketLoading && !tickets.length && <div className="support-empty"><span aria-hidden="true">◇</span><strong>No requests yet</strong><p>Send a note and your team can follow up here.</p></div>}
         <div className="support-ticket-list">
-          {tickets.map((ticket) => <button className={`support-ticket-item ${ticket.id === selectedTicketId ? "is-selected" : ""}`} type="button" key={ticket.id} onClick={() => setSelectedTicketId(ticket.id)}>
+          {tickets.map((ticket) => <button className={`support-ticket-item ${ticket.id === selectedTicketId ? "is-selected" : ""}`} type="button" key={ticket.id} onClick={() => { setSelectedTicketId(ticket.id); setThreadAttachmentFile(null); }}>
             <span className={`support-ticket-status status-${ticket.status}`}>{ticket.status}</span>
             <strong>{ticket.subject}</strong>
             <span className="support-ticket-meta">{ticket.category} · {displayDate(ticket.last_message_at)}</span>
@@ -313,15 +364,17 @@ export default function SupportPage() {
             {currentTicketDetail.messages.map((message) => <article className={`support-message ${message.author_type === "staff" ? "is-staff" : ""} ${message.is_internal ? "is-internal" : ""}`} key={message.id}>
               <header><strong>{message.is_internal ? "Internal note" : message.author_type === "staff" ? "Support team" : "Workspace member"}</strong><time>{displayDate(message.created_at)}</time></header>
               <p>{message.body}</p>
-              {message.delivery_status === "pending" && <small>Email delivery is pending Resend setup.</small>}
+              {message.delivery_status === "pending" && <small>Email updates are not available yet.</small>}
               {message.delivery_status === "failed" && <small>Email delivery failed; this message is still available in the ticket.</small>}
               {message.delivery_status === "sent" && <small>Email sent to the customer.</small>}
             </article>)}
           </div>
+          {currentTicketDetail.attachments?.length > 0 && <div className="support-attachment-row" aria-label="Request attachments">{currentTicketDetail.attachments.map((attachment) => <button type="button" key={attachment.id} onClick={() => void openAttachment(selectedTicketId, attachment)}>{attachment.file_name} · {(attachment.file_size / 1024).toFixed(0)} KB</button>)}</div>}
+          {threadAttachmentFile && <div className="support-attachment-row"><span>{threadAttachmentFile.name}</span><button type="button" disabled={uploadingAttachment} onClick={() => void attachFile(selectedTicketId, threadAttachmentFile)}>{uploadingAttachment ? "Adding…" : "Add attachment"}</button><button type="button" disabled={uploadingAttachment} onClick={() => setThreadAttachmentFile(null)}>Remove</button></div>}
 
           {canManage && <section className="support-ai-panel" aria-label="AI ticket assistance">
-            <div className="support-ai-heading"><div><strong>Sturdy-v1 support assist</strong><p>Powered by AnyRouter. Drafts are private to admins and are never sent automatically.</p></div><button className="button button-secondary button-compact" type="button" disabled={!aiAvailable || generatingDraft} onClick={() => void generateAIDraft()}>{generatingDraft ? "Drafting…" : currentTicketDetail.ai_draft ? "Refresh draft" : "Summarize and draft"}</button></div>
-            {!aiAvailable && <p className="support-muted">Sturdy-v1 is disabled until the server-side AnyRouter configuration is ready.</p>}
+            <div className="support-ai-heading"><div><strong>AI-assisted drafting</strong><p>Drafts are private to admins and are never sent automatically.</p></div><button className="button button-secondary button-compact" type="button" disabled={!aiAvailable || generatingDraft} onClick={() => void generateAIDraft()}>{generatingDraft ? "Drafting…" : currentTicketDetail.ai_draft ? "Refresh draft" : "Summarize and draft"}</button></div>
+            {!aiAvailable && <p className="support-muted">This feature isn’t available yet. Check back soon.</p>}
             {currentTicketDetail.ai_draft && <>
               <div className="support-ai-summary"><span>Summary</span><p>{currentTicketDetail.ai_draft.summary}</p></div>
               <div className="support-ai-draft"><div><span>Reply draft</span><span className={`ai-review-status ai-${currentTicketDetail.ai_draft.status}`}>{currentTicketDetail.ai_draft.status.replaceAll("_", " ")}</span></div><p>{currentTicketDetail.ai_draft.reply_draft}</p>
@@ -334,7 +387,7 @@ export default function SupportPage() {
             <label htmlFor="support-reply">{canManage ? "Reply to the customer" : "Add a message"}</label>
             <textarea id="support-reply" aria-label="Reply message" value={replyText} onChange={(event) => setReplyText(event.target.value)} maxLength={10000} rows={4} placeholder="Write a clear reply or add details to the request." required />
             {canManage && <label className="support-internal-toggle"><input type="checkbox" checked={internalNote} onChange={(event) => setInternalNote(event.target.checked)} /> Add as an internal note only</label>}
-            {canManage && !internalNote && !emailDeliveryConfigured && <p className="support-muted">Replies are saved to the ticket. Email delivery will start after Resend and the support inbox are configured.</p>}
+              {canManage && !internalNote && !emailDeliveryConfigured && <p className="support-muted">Replies are saved to the ticket. Email updates aren’t available yet.</p>}
             <button className="button button-primary button-compact" type="submit" disabled={sending || !replyText.trim()}>{sending ? "Sending…" : internalNote ? "Add internal note" : canManage ? "Send reply" : "Send message"}</button>
           </form>}
           {currentTicketDetail.ticket.status === "closed" && <p className="support-muted">This request is closed. An owner or admin can reopen it if more help is needed.</p>}
@@ -348,9 +401,28 @@ export default function SupportPage() {
           <label htmlFor="support-subject">Subject</label><input id="support-subject" value={subject} onChange={(event) => setSubject(event.target.value)} maxLength={160} placeholder="What do you need help with?" required />
           <label htmlFor="support-category">Category</label><select id="support-category" value={category} onChange={(event) => setCategory(event.target.value)}><option value="general">General question</option><option value="billing">Billing</option><option value="bug">Bug or unexpected result</option><option value="security">Security concern</option></select>
           <label htmlFor="support-message">Details</label><textarea id="support-message" value={newTicketMessage} onChange={(event) => setNewTicketMessage(event.target.value)} maxLength={10000} rows={5} placeholder="What happened, and what did you expect?" required />
+          <label className="support-attachment-field" htmlFor="support-attachment">Optional attachment<input id="support-attachment" type="file" accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,application/pdf,image/png,image/jpeg,text/csv,text/plain" onChange={(event) => {
+            const selectedFile = event.target.files?.[0] ?? null;
+            if (selectedFile && selectedFile.size > 5 * 1024 * 1024) {
+              setError("Choose an attachment smaller than 5 MB.");
+              event.target.value = "";
+              setNewAttachmentFile(null);
+              return;
+            }
+            const allowedTypes = new Set(["application/pdf", "image/png", "image/jpeg", "text/csv", "text/plain"]);
+            const allowedExtensions = /\.(pdf|png|jpe?g|csv|txt)$/i;
+            if (selectedFile && ((selectedFile.type && !allowedTypes.has(selectedFile.type)) || !allowedExtensions.test(selectedFile.name))) {
+              setError("Choose a PDF, PNG, JPEG, CSV, or text file.");
+              event.target.value = "";
+              setNewAttachmentFile(null);
+              return;
+            }
+            setError("");
+            setNewAttachmentFile(selectedFile);
+          }} /><small>PDF, PNG, JPEG, CSV, or text file up to 5 MB. Do not attach passwords, keys, or sensitive personal data.</small></label>
           <button className="button button-primary button-compact" type="submit" disabled={creating || !subject.trim() || !newTicketMessage.trim()}>{creating ? "Creating…" : "Create support request"}</button>
         </form>}
-        <p className="support-privacy-note">Only authenticated workspace members can create requests. Staff may ask Sturdy-v1 to summarize a ticket; selected messages are sent to AnyRouter after best-effort redaction. Avoid passwords, API keys, payment details, and sensitive information. <Link href="/ai-usage">Read the AI use notice.</Link></p>
+        <p className="support-privacy-note">Workspace members can create requests. Staff may use AI-assisted tools to prepare a summary or reply draft. Avoid passwords, API keys, payment details, and sensitive information. <Link href="/ai-usage">Read the AI use notice.</Link></p>
       </aside>
     </div>
   </div>;

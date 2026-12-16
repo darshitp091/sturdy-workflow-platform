@@ -3,6 +3,7 @@ import "./sturdy.css";
 import "./visual-refresh.css";
 import "./home-experience.css";
 import "./platform-refresh.css";
+import "./workspace-refresh.css";
 
 export const metadata: Metadata = {
   title: {

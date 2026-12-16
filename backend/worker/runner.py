@@ -171,8 +171,12 @@ def _ordered_nodes(definition: dict[str, Any]) -> list[dict[str, Any]]:
     return ordered
 
 
-def run_workflow(definition: dict[str, Any], trigger_payload: dict[str, Any]) -> dict[str, Any]:
-    input_size = len(json.dumps({"definition": definition, "trigger_payload": trigger_payload}).encode("utf-8"))
+def run_workflow(
+    definition: dict[str, Any],
+    trigger_payload: Any,
+    single_step: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    input_size = len(json.dumps({"definition": definition, "trigger_payload": trigger_payload, "single_step": single_step}).encode("utf-8"))
     if input_size > MAX_INPUT_BYTES:
         raise ValueError("Workflow input exceeds the sandbox limit.")
 
@@ -184,18 +188,28 @@ def run_workflow(definition: dict[str, Any], trigger_payload: dict[str, Any]) ->
         incoming[edge["target"]].append(edge["source"])
         outgoing[edge["source"]].append(edge["target"])
 
-    manual_triggers = [node["id"] for node in ordered if node["type"] == "trigger.manual"]
-    if len(manual_triggers) != 1 or incoming[manual_triggers[0]]:
-        raise ValueError("A workflow run needs one manual trigger at its start.")
-    reachable = {manual_triggers[0]}
-    pending = [manual_triggers[0]]
-    while pending:
-        for target in outgoing[pending.pop(0)]:
-            if target not in reachable:
-                reachable.add(target)
-                pending.append(target)
-    if len(reachable) != len(ordered):
-        raise ValueError("Every workflow node must be connected to the manual trigger.")
+    if single_step is not None:
+        if (
+            not isinstance(single_step, dict)
+            or set(single_step) != {"node_id", "input"}
+            or len(ordered) != 1
+            or ordered[0]["id"] != single_step.get("node_id")
+            or ordered[0].get("type") not in {"action.set", *PROVIDER_OPERATIONS}
+        ):
+            raise ValueError("The requested workflow step cannot be replayed.")
+    else:
+        manual_triggers = [node["id"] for node in ordered if node["type"] == "trigger.manual"]
+        if len(manual_triggers) != 1 or incoming[manual_triggers[0]]:
+            raise ValueError("A workflow run needs one manual trigger at its start.")
+        reachable = {manual_triggers[0]}
+        pending = [manual_triggers[0]]
+        while pending:
+            for target in outgoing[pending.pop(0)]:
+                if target not in reachable:
+                    reachable.add(target)
+                    pending.append(target)
+        if len(reachable) != len(ordered):
+            raise ValueError("Every workflow node must be connected to the manual trigger.")
 
     outputs: dict[str, Any] = {}
     steps: list[dict[str, Any]] = []
@@ -205,7 +219,9 @@ def run_workflow(definition: dict[str, Any], trigger_payload: dict[str, Any]) ->
     for node in ordered:
         started_at = _now()
         parents = incoming[node["id"]]
-        if not parents:
+        if single_step is not None:
+            step_input = single_step["input"]
+        elif not parents:
             step_input: Any = trigger_payload
         elif len(parents) == 1:
             step_input = outputs[parents[0]]
@@ -261,7 +277,7 @@ def main() -> int:
         return 2
     try:
         request = json.loads(raw_input)
-        result = run_workflow(request["definition"], request.get("trigger_payload", {}))
+        result = run_workflow(request["definition"], request.get("trigger_payload", {}), request.get("single_step"))
         serialized = json.dumps(result, separators=(",", ":")).encode("utf-8")
         if len(serialized) > MAX_OUTPUT_BYTES:
             sys.stderr.write("Sandbox output exceeds the configured limit.\n")

@@ -54,3 +54,23 @@ jobs:
       - name: Build
         run: npm run build
         working-directory: frontend
+
+  supabase-migrations:
+    name: Supabase migrations and RLS
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.122.0
+      - name: Start an isolated Supabase stack
+        run: supabase start
+      - name: Apply every migration to the local database
+        run: supabase db reset
+      - name: Verify workspace schema and tenant policies
+        run: supabase test db --local supabase/tests
+      - name: Lint the migrated schema
+        run: supabase db lint --local --fail-on error
+      - name: Stop the isolated Supabase stack
+        if: always()
+        run: supabase stop --no-backup

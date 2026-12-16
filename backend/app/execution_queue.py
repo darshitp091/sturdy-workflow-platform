@@ -28,11 +28,19 @@ def get_execution_queue() -> Queue:
     return Queue(QUEUE_NAME, connection=connection, default_timeout=settings.execution_timeout_seconds + 30)
 
 
-def enqueue_execution(queue: Queue, execution_id: UUID) -> None:
+def enqueue_execution(
+    queue: Queue,
+    execution_id: UUID,
+    replay_node_id: UUID | None = None,
+    replay_input: object = None,
+) -> None:
     settings = get_settings()
+    job_args: list[object] = [str(execution_id)]
+    if replay_node_id is not None:
+        job_args.extend([str(replay_node_id), replay_input])
     queue.enqueue(
         "app.execution_worker.run_execution",
-        str(execution_id),
+        *job_args,
         job_id=str(execution_id),
         job_timeout=settings.execution_timeout_seconds + 20,
         result_ttl=3600,

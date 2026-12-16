@@ -1,11 +1,17 @@
+import json
+import hashlib
+import secrets
+from asyncio import gather
+from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from starlette.concurrency import run_in_threadpool
 
 from app.ai_workflows import generate_workflow_drafts, get_ai_status
-from app.auth import AuthContext, require_auth
+from app.auth import ApiKeyContext, AuthContext, require_api_key, require_auth
 from app.billing import create_sandbox_checkout, get_billing_status, handle_paddle_webhook
 from app.config import get_settings
 from app.execution_queue import enqueue_execution, get_execution_queue
@@ -19,9 +25,13 @@ from app.integrations import (
 )
 from app.schemas import (
     AIWorkflowDraftRequest,
+    APIKeyCreate,
     BillingCheckoutRequest,
     IntegrationConnectRequest,
     IntegrationConnectionCompleteRequest,
+    NotificationPreferencesUpdate,
+    OrganizationInvitationCreate,
+    OrganizationUpdate,
     SupportAIDraftRequest,
     SupportAIDraftReviewRequest,
     SupportTicketCreateRequest,
@@ -37,14 +47,18 @@ from app.sentry_triage import SENTRY_WEBHOOK_RESOURCE_MAX_LENGTH
 from app.support import (
     add_support_message,
     create_support_ticket,
+    download_support_attachment,
     generate_support_ai_draft,
     get_support_ticket,
     list_support_tickets,
     review_support_ai_draft,
     set_support_ticket_status,
+    SUPPORT_ATTACHMENT_MAX_BYTES,
+    upload_support_attachment,
 )
+from app.service_store import admin_supabase_request
 from app.supabase_client import supabase_request
-from worker.runner import PROVIDER_OPERATIONS, validate_provider_config
+from worker.runner import MAX_INPUT_BYTES, PROVIDER_OPERATIONS, validate_provider_config
 
 router = APIRouter()
 
@@ -123,6 +137,49 @@ async def get_support_ticket_detail(
     context: AuthContext = Depends(require_auth),
 ) -> dict[str, Any]:
     return await get_support_ticket(context, workspace_id=workspace_id, ticket_id=ticket_id)
+
+
+@router.post("/support/tickets/{ticket_id}/attachments", status_code=status.HTTP_201_CREATED)
+async def post_support_ticket_attachment(
+    ticket_id: UUID,
+    request: Request,
+    workspace_id: UUID,
+    filename: str,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    content = await _read_request_body_limited(request, SUPPORT_ATTACHMENT_MAX_BYTES, "The attachment must be 5 MB or smaller.")
+    return await upload_support_attachment(
+        context,
+        workspace_id=workspace_id,
+        ticket_id=ticket_id,
+        file_name=filename,
+        content_type=request.headers.get("content-type", "application/octet-stream"),
+        content=content,
+    )
+
+
+@router.get("/support/tickets/{ticket_id}/attachments/{attachment_id}")
+async def get_support_ticket_attachment(
+    ticket_id: UUID,
+    attachment_id: UUID,
+    workspace_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> Response:
+    content, file_name, content_type = await download_support_attachment(
+        context,
+        workspace_id=workspace_id,
+        ticket_id=ticket_id,
+        attachment_id=attachment_id,
+    )
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(file_name)}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/support/tickets/{ticket_id}/messages")
@@ -273,6 +330,387 @@ async def list_organizations(context: AuthContext = Depends(require_auth)) -> li
             "select": "id,name,plan,trial_ends_at,created_at",
             "id": f"in.({','.join(ids)})",
             "order": "created_at.asc",
+        },
+    )
+
+
+async def _organization_role(context: AuthContext, organization_id: UUID) -> str:
+    members = await supabase_request(
+        "rest/v1/organization_members",
+        context.access_token,
+        params={
+            "select": "role",
+            "organization_id": f"eq.{organization_id}",
+            "user_id": f"eq.{context.user['id']}",
+            "limit": "1",
+        },
+    )
+    if not members:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+    return str(members[0].get("role", ""))
+
+
+@router.patch("/organizations/{organization_id}")
+async def update_organization(
+    organization_id: UUID,
+    request: OrganizationUpdate,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    role = await _organization_role(context, organization_id)
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Only an owner or admin can update the organization.")
+    updated = await supabase_request(
+        "rest/v1/organizations",
+        context.access_token,
+        method="PATCH",
+        params={"select": "id,name,plan,trial_ends_at", "id": f"eq.{organization_id}"},
+        payload={"name": request.name},
+        prefer="return=representation",
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+    return updated[0]
+
+
+@router.get("/organizations/{organization_id}/members")
+async def list_organization_members(
+    organization_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    current_role = await _organization_role(context, organization_id)
+    if current_role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Only an owner or admin can manage team members.")
+    members = await supabase_request(
+        "rest/v1/organization_members",
+        context.access_token,
+        params={"select": "user_id,role,created_at", "organization_id": f"eq.{organization_id}", "order": "created_at.asc"},
+    )
+    invitations = await admin_supabase_request(
+        "rest/v1/organization_invitations",
+        params={
+            "select": "id,email,role,created_at,expires_at,invited_user_id",
+            "organization_id": f"eq.{organization_id}",
+            "accepted_at": "is.null",
+            "expires_at": f"gt.{datetime.now(timezone.utc).isoformat()}",
+            "order": "created_at.desc",
+        },
+    )
+    pending_user_ids = {invitation["invited_user_id"] for invitation in invitations if invitation.get("invited_user_id")}
+    members = [member for member in members if member["user_id"] not in pending_user_ids]
+    profiles = await gather(*(
+        admin_supabase_request(f"auth/v1/admin/users/{member['user_id']}")
+        for member in members
+    ))
+    member_rows = []
+    for member, profile in zip(members, profiles, strict=True):
+        profile_user = profile.get("user", profile) if isinstance(profile, dict) else {}
+        member_rows.append({
+            "user_id": member["user_id"],
+            "email": profile_user.get("email") if isinstance(profile_user, dict) else None,
+            "role": member["role"],
+            "created_at": member["created_at"],
+        })
+    return {"members": member_rows, "invitations": invitations, "role": current_role}
+
+
+@router.post("/organizations/{organization_id}/invitations", status_code=status.HTTP_201_CREATED)
+async def invite_organization_member(
+    organization_id: UUID,
+    request: OrganizationInvitationCreate,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    role = await _organization_role(context, organization_id)
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Only an owner or admin can invite team members.")
+    stale_invitations = await admin_supabase_request(
+        "rest/v1/organization_invitations",
+        params={
+            "select": "id,invited_user_id,role",
+            "organization_id": f"eq.{organization_id}",
+            "email": f"eq.{request.email}",
+            "accepted_at": "is.null",
+            "expires_at": f"lte.{datetime.now(timezone.utc).isoformat()}",
+        },
+    )
+    for stale_invitation in stale_invitations:
+        if stale_invitation.get("invited_user_id"):
+            await admin_supabase_request(
+                "rest/v1/organization_members",
+                method="DELETE",
+                params={
+                    "organization_id": f"eq.{organization_id}",
+                    "user_id": f"eq.{stale_invitation['invited_user_id']}",
+                    "role": f"eq.{stale_invitation['role']}",
+                },
+            )
+        await admin_supabase_request(
+            "rest/v1/organization_invitations",
+            method="DELETE",
+            params={"id": f"eq.{stale_invitation['id']}"},
+        )
+    existing = await admin_supabase_request(
+        "rest/v1/organization_invitations",
+        params={
+            "select": "id",
+            "organization_id": f"eq.{organization_id}",
+            "email": f"eq.{request.email}",
+            "accepted_at": "is.null",
+            "limit": "1",
+        },
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="An invitation for this email is already active.")
+    invitation_rows = await admin_supabase_request(
+        "rest/v1/organization_invitations",
+        method="POST",
+        params={"select": "id,organization_id,email,role,created_at,expires_at"},
+        payload={
+            "organization_id": str(organization_id),
+            "email": request.email,
+            "role": request.role,
+            "invited_by": context.user["id"],
+        },
+        prefer="return=representation",
+    )
+    invitation = invitation_rows[0]
+    try:
+        await admin_supabase_request(
+            "auth/v1/invite",
+            method="POST",
+            payload={"email": request.email},
+        )
+    except HTTPException as error:
+        await admin_supabase_request(
+            "rest/v1/organization_invitations",
+            method="DELETE",
+            params={"id": f"eq.{invitation['id']}"},
+        )
+        raise HTTPException(status_code=502, detail="The invitation email could not be sent. Check the address and try again.") from error
+    return {"id": invitation["id"], "email": invitation["email"], "role": invitation["role"], "status": "sent"}
+
+
+@router.delete("/organizations/{organization_id}/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_organization_invitation(
+    organization_id: UUID,
+    invitation_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> Response:
+    role = await _organization_role(context, organization_id)
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Only an owner or admin can revoke invitations.")
+    invitations = await admin_supabase_request(
+        "rest/v1/organization_invitations",
+        params={
+            "select": "id,invited_user_id,accepted_at,role",
+            "id": f"eq.{invitation_id}",
+            "organization_id": f"eq.{organization_id}",
+            "accepted_at": "is.null",
+            "limit": "1",
+        },
+    )
+    if not invitations:
+        raise HTTPException(status_code=404, detail="Invitation not found.")
+    invitation = invitations[0]
+    if invitation.get("invited_user_id"):
+        await admin_supabase_request(
+            "rest/v1/organization_members",
+            method="DELETE",
+            params={
+                "organization_id": f"eq.{organization_id}",
+                "user_id": f"eq.{invitation['invited_user_id']}",
+                "role": f"eq.{invitation['role']}",
+            },
+        )
+    await admin_supabase_request(
+        "rest/v1/organization_invitations",
+        method="DELETE",
+        params={"id": f"eq.{invitation_id}", "organization_id": f"eq.{organization_id}", "accepted_at": "is.null"},
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/organizations/invitations/accept")
+async def accept_organization_invitations(context: AuthContext = Depends(require_auth)) -> dict[str, int]:
+    accepted = await supabase_request(
+        "rest/v1/organization_invitations",
+        context.access_token,
+        method="PATCH",
+        params={"select": "id", "invited_user_id": f"eq.{context.user['id']}", "accepted_at": "is.null"},
+        payload={"accepted_at": datetime.now(timezone.utc).isoformat()},
+        prefer="return=representation",
+    )
+    return {"accepted": len(accepted)}
+
+
+@router.get("/organizations/{organization_id}/notification-preferences")
+async def get_notification_preferences(
+    organization_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    preferences = await supabase_request(
+        "rest/v1/organization_notification_preferences",
+        context.access_token,
+        params={"select": "workflow_failure_emails,support_update_emails,updated_at", "organization_id": f"eq.{organization_id}", "user_id": f"eq.{context.user['id']}", "limit": "1"},
+    )
+    if preferences:
+        return preferences[0]
+    return {"workflow_failure_emails": True, "support_update_emails": True, "updated_at": None}
+
+
+@router.put("/organizations/{organization_id}/notification-preferences")
+async def save_notification_preferences(
+    organization_id: UUID,
+    request: NotificationPreferencesUpdate,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    role = await _organization_role(context, organization_id)
+    payload = {
+        "organization_id": str(organization_id),
+        "user_id": context.user["id"],
+        **request.model_dump(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    result = await supabase_request(
+        "rest/v1/organization_notification_preferences?on_conflict=organization_id,user_id",
+        context.access_token,
+        method="POST",
+        params={"select": "workflow_failure_emails,support_update_emails,updated_at"},
+        payload=payload,
+        prefer="resolution=merge-duplicates,return=representation",
+    )
+    if not result:
+        raise HTTPException(status_code=403 if not role else 502, detail="Notification preferences could not be saved.")
+    return result[0]
+
+
+@router.get("/organizations/{organization_id}/api-keys")
+async def list_organization_api_keys(
+    organization_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> list[dict[str, Any]]:
+    role = await _organization_role(context, organization_id)
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Only an owner or admin can view API keys.")
+    return await admin_supabase_request(
+        "rest/v1/api_keys",
+        params={
+            "select": "id,name,key_prefix,key_suffix,created_at,last_used_at",
+            "organization_id": f"eq.{organization_id}",
+            "order": "created_at.desc",
+        },
+    )
+
+
+@router.post("/organizations/{organization_id}/api-keys", status_code=status.HTTP_201_CREATED)
+async def create_organization_api_key(
+    organization_id: UUID,
+    request: APIKeyCreate,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    role = await _organization_role(context, organization_id)
+    if role != "owner":
+        raise HTTPException(status_code=403, detail="Only the organization owner can create API keys.")
+    existing = await admin_supabase_request(
+        "rest/v1/api_keys",
+        params={"select": "id", "organization_id": f"eq.{organization_id}", "limit": "10"},
+    )
+    if len(existing) >= 10:
+        raise HTTPException(status_code=409, detail="This organization has reached its API key limit.")
+    secret = f"sturdy_live_{secrets.token_urlsafe(32)}"
+    prefix = "sturdy_live_"
+    rows = await admin_supabase_request(
+        "rest/v1/api_keys",
+        method="POST",
+        params={"select": "id,name,key_prefix,key_suffix,created_at,last_used_at"},
+        payload={
+            "organization_id": str(organization_id),
+            "name": request.name,
+            "key_hash": hashlib.sha256(secret.encode("utf-8")).hexdigest(),
+            "key_prefix": prefix,
+            "key_suffix": secret[-4:],
+            "created_by": context.user["id"],
+        },
+        prefer="return=representation",
+    )
+    if not rows:
+        raise HTTPException(status_code=502, detail="The API key could not be created.")
+    key_record = rows[0]
+    try:
+        await admin_supabase_request(
+            "rest/v1/audit_logs",
+            method="POST",
+            payload={"organization_id": str(organization_id), "actor_id": context.user["id"], "action": "api_key.created", "target": str(key_record["id"])},
+            prefer="return=minimal",
+        )
+    except HTTPException as error:
+        try:
+            await admin_supabase_request(
+                "rest/v1/api_keys",
+                method="DELETE",
+                params={"id": f"eq.{key_record['id']}", "organization_id": f"eq.{organization_id}"},
+            )
+        except HTTPException:
+            pass
+        raise HTTPException(status_code=503, detail="The API key could not be saved securely. Try again.") from error
+    return {**key_record, "key": secret}
+
+
+@router.delete("/organizations/{organization_id}/api-keys/{api_key_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_organization_api_key(
+    organization_id: UUID,
+    api_key_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> Response:
+    role = await _organization_role(context, organization_id)
+    if role != "owner":
+        raise HTTPException(status_code=403, detail="Only the organization owner can revoke API keys.")
+    existing = await admin_supabase_request(
+        "rest/v1/api_keys",
+        params={"select": "id", "id": f"eq.{api_key_id}", "organization_id": f"eq.{organization_id}", "limit": "1"},
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="API key not found.")
+    await admin_supabase_request(
+        "rest/v1/api_keys",
+        method="DELETE",
+        params={"id": f"eq.{api_key_id}", "organization_id": f"eq.{organization_id}"},
+    )
+    await admin_supabase_request(
+        "rest/v1/audit_logs",
+        method="POST",
+        payload={"organization_id": str(organization_id), "actor_id": context.user["id"], "action": "api_key.revoked", "target": str(api_key_id)},
+        prefer="return=minimal",
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/v1/workflows")
+async def list_api_key_workflows(
+    context: ApiKeyContext = Depends(require_api_key),
+) -> list[dict[str, Any]]:
+    return await admin_supabase_request(
+        "rest/v1/workflows",
+        params={
+            "select": "id,workspace_id,name,status,created_at,updated_at",
+            "organization_id": f"eq.{context.organization_id}",
+            "order": "updated_at.desc",
+            "limit": "100",
+        },
+    )
+
+
+@router.get("/v1/executions")
+async def list_api_key_executions(
+    limit: int = Query(default=50, ge=1, le=100),
+    context: ApiKeyContext = Depends(require_api_key),
+) -> list[dict[str, Any]]:
+    return await admin_supabase_request(
+        "rest/v1/executions",
+        params={
+            "select": "id,workflow_id,status,started_at,finished_at",
+            "organization_id": f"eq.{context.organization_id}",
+            "order": "started_at.desc",
+            "limit": str(limit),
         },
     )
 
@@ -455,11 +893,41 @@ async def list_execution_steps(
     execution_id: UUID,
     context: AuthContext = Depends(require_auth),
 ) -> list[dict[str, Any]]:
-    return await supabase_request(
+    executions = await supabase_request(
+        "rest/v1/executions",
+        context.access_token,
+        params={"select": "id,workflow_version_id", "id": f"eq.{execution_id}", "limit": "1"},
+    )
+    if not executions:
+        raise HTTPException(status_code=404, detail="Execution not found.")
+    version_id = executions[0]["workflow_version_id"]
+    steps = await supabase_request(
         "rest/v1/execution_steps",
         context.access_token,
         params={"select": "id,execution_id,node_id,status,input,output,error,started_at,finished_at,created_at", "execution_id": f"eq.{execution_id}", "order": "created_at.asc"},
     )
+    nodes = await supabase_request(
+        "rest/v1/nodes",
+        context.access_token,
+        params={"select": "id,node_key,type,config", "workflow_version_id": f"eq.{version_id}"},
+    )
+    node_by_id = {node["id"]: node for node in nodes}
+    enriched_steps = []
+    for step in steps:
+        node = node_by_id.get(step.get("node_id"))
+        node_type = str(node.get("type", "")) if node else ""
+        node_config = node.get("config") if node and isinstance(node.get("config"), dict) else {}
+        replayable = step.get("status") == "failed" and bool(node) and node_type in {"action.set", *PROVIDER_OPERATIONS}
+        if node_type in PROVIDER_OPERATIONS and not restricted_egress_ready():
+            replayable = False
+        enriched_steps.append({
+            **step,
+            "node_key": node.get("node_key") if node else None,
+            "node_type": node_type or None,
+            "node_label": node_config.get("label") or (node_type.replace(".", " / ") if node_type else "Execution"),
+            "replayable": replayable,
+        })
+    return enriched_steps
 
 
 @router.post("/workflows/{workflow_id}/execute", status_code=status.HTTP_202_ACCEPTED)
@@ -575,3 +1043,102 @@ async def replay_execution(
             pass
         raise HTTPException(status_code=503, detail="The replay could not be added to the queue.") from error
     return {"id": str(replay_id), "status": "queued", "replayed_execution_id": str(execution_id)}
+
+
+@router.post("/executions/{execution_id}/steps/{step_id}/replay", status_code=status.HTTP_202_ACCEPTED)
+async def replay_execution_step(
+    execution_id: UUID,
+    step_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, str]:
+    if not get_settings().redis_url:
+        raise HTTPException(status_code=503, detail="The execution queue is not configured.")
+    queue = await run_in_threadpool(get_execution_queue)
+    source_rows = await supabase_request(
+        "rest/v1/executions",
+        context.access_token,
+        params={
+            "select": "id,status,workflow_id,workflow_version_id",
+            "id": f"eq.{execution_id}",
+            "limit": "1",
+        },
+    )
+    if not source_rows:
+        raise HTTPException(status_code=404, detail="Execution not found.")
+    source = source_rows[0]
+    if source["status"] != "failed":
+        raise HTTPException(status_code=409, detail="Only a failed step can be replayed.")
+
+    step_rows = await supabase_request(
+        "rest/v1/execution_steps",
+        context.access_token,
+        params={
+            "select": "id,node_id,status,input",
+            "id": f"eq.{step_id}",
+            "execution_id": f"eq.{execution_id}",
+            "limit": "1",
+        },
+    )
+    if not step_rows:
+        raise HTTPException(status_code=404, detail="Execution step not found.")
+    step = step_rows[0]
+    if step["status"] != "failed" or not step.get("node_id"):
+        raise HTTPException(status_code=409, detail="This failed step cannot be replayed on its own.")
+
+    node_rows = await supabase_request(
+        "rest/v1/nodes",
+        context.access_token,
+        params={
+            "select": "id,node_key,type,config",
+            "id": f"eq.{step['node_id']}",
+            "workflow_version_id": f"eq.{source['workflow_version_id']}",
+            "limit": "1",
+        },
+    )
+    if not node_rows:
+        raise HTTPException(status_code=409, detail="The failed step is not available in its saved workflow version.")
+    node = node_rows[0]
+    if node.get("type") not in {"action.set", *PROVIDER_OPERATIONS}:
+        raise HTTPException(status_code=409, detail="This type of step cannot be replayed on its own.")
+    if node.get("type") in PROVIDER_OPERATIONS:
+        if not restricted_egress_ready():
+            raise HTTPException(status_code=503, detail="This step is not available for replay right now.")
+        try:
+            validate_provider_config(node["type"], node.get("config", {}))
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail="This step is not available for replay right now.") from error
+    try:
+        replay_input = step.get("input")
+        if len(json.dumps(replay_input, separators=(",", ":")).encode("utf-8")) > MAX_INPUT_BYTES:
+            raise HTTPException(status_code=413, detail="The failed step input is too large to replay.")
+        replay_node_id = UUID(node["node_key"])
+    except (TypeError, ValueError, KeyError) as error:
+        raise HTTPException(status_code=409, detail="The failed step data is not available to replay.") from error
+
+    created = await supabase_request(
+        "rest/v1/rpc/create_workflow_replay",
+        context.access_token,
+        method="POST",
+        payload={"p_execution_id": str(execution_id)},
+    )
+    replay = created[0] if isinstance(created, list) else created
+    replay_id = UUID(replay["id"])
+    try:
+        await run_in_threadpool(enqueue_execution, queue, replay_id, replay_node_id, replay_input)
+    except Exception as error:
+        try:
+            await supabase_request(
+                "rest/v1/rpc/mark_execution_enqueue_failed",
+                context.access_token,
+                method="POST",
+                payload={"p_execution_id": str(replay_id)},
+            )
+        except HTTPException:
+            pass
+        raise HTTPException(status_code=503, detail="The step replay could not be added to the queue.") from error
+    return {
+        "id": str(replay_id),
+        "status": "queued",
+        "replayed_execution_id": str(execution_id),
+        "replayed_step_id": str(step_id),
+    }

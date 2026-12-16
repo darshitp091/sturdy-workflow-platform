@@ -9,6 +9,8 @@ const eslintConfig = [
       ".next/**",
       ".next-integration-browser-check/**",
       ".next-workflow-test/**",
+      ".next-workspace-dev-qa/**",
+      ".next-ui-final/**",
       "out/**",
       "build/**",
       "next-env.d.ts",

@@ -6,6 +6,8 @@ import { useEffect } from "react";
 
 import { Brand } from "@/components/site-chrome";
 import { useAuth } from "@/components/auth-provider";
+import { WorkspaceTopbar } from "@/components/workspace-topbar";
+import { apiRequest } from "@/lib/api";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const navigation = [
@@ -21,13 +23,20 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
   const pathname = usePathname();
   const router = useRouter();
-  const isEditor = pathname.startsWith("/workflows/");
+  const isEditor = pathname.startsWith("/workflows/") && pathname.split("/").filter(Boolean).length === 2;
 
   useEffect(() => {
-    if (auth.status === "signed-out") {
+    if (auth.status !== "signed-out") return;
+    const redirectTimer = window.setTimeout(() => {
       router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-    }
+    }, 120);
+    return () => window.clearTimeout(redirectTimer);
   }, [auth.status, pathname, router]);
+
+  useEffect(() => {
+    if (auth.status !== "ready" || !auth.accessToken) return;
+    void apiRequest("/organizations/invitations/accept", auth.accessToken, { method: "POST" }).catch(() => undefined);
+  }, [auth.accessToken, auth.status]);
 
   if (auth.status === "loading") return <div className="workspace-state">Opening your workspace…</div>;
   if (auth.status === "unconfigured") {
@@ -35,7 +44,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       <main className="workspace-state workspace-setup">
         <Brand />
         <h1>Connect your workspace</h1>
-        <p>Set the public Supabase URL and anon key in <code>frontend/.env.local</code>, then restart the web app. Never put a service-role key in the browser.</p>
+        <p>Your workspace connection is not ready yet. Refresh the page or contact support if the problem continues.</p>
         <Link className="button button-secondary" href="/">Back to Sturdy</Link>
       </main>
     );
@@ -44,7 +53,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return <div className="workspace-state">Sending you to sign in…</div>;
   }
   if (auth.status === "error") {
-    return <div className="workspace-state"><h1>Could not restore your session</h1><p>{auth.error}</p><Link href="/login">Sign in again</Link></div>;
+    return <div className="workspace-state"><h1>We couldn’t restore your session</h1><p>Sign in again to continue to your workspace.</p><Link href="/login">Sign in again</Link></div>;
   }
 
   async function signOut() {
@@ -53,7 +62,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     router.replace("/login");
   }
 
-  const activeLabel = navigation.find((item) => item.href === pathname)?.label ?? (pathname.startsWith("/workflows/") ? "Workflow editor" : "Workspace settings");
+  const activeLabel = navigation.find((item) => item.href === pathname)?.label
+    ?? (pathname.startsWith("/workflows/")
+      ? pathname.includes("/runs/") ? "Run details" : "Workflow editor"
+      : "Workspace settings");
   return (
     <div className={`app-frame ${isEditor ? "app-frame-editor" : ""}`}>
       <aside className="app-sidebar">
@@ -73,7 +85,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <main className="app-main">
-        <header className="app-topbar"><div className="breadcrumb"><span>Sturdy</span><span aria-hidden="true">/</span><strong>{activeLabel}</strong></div><div className="topbar-status"><span className="signal-dot" /> Preview environment</div></header>
+        <WorkspaceTopbar activeLabel={activeLabel} accessToken={auth.accessToken} email={auth.user?.email ?? ""} onSignOut={signOut} />
         <div className="app-content">{children}</div>
       </main>
     </div>

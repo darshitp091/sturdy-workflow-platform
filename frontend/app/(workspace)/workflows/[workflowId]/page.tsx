@@ -54,7 +54,7 @@ function buildWorkflowCatalog(providers: ProviderCatalogEntry[]): WorkflowNodeCa
         type: `connector.${provider.provider}`,
         title: provider.display_name,
         category: "Apps" as const,
-        description: `Connect ${provider.display_name} through Nango. Sturdy has no runnable workflow steps for this app yet.`,
+        description: `Connect ${provider.display_name}. Workflow steps for this app aren’t available yet.`,
         icon: provider.display_name.slice(0, 1).toUpperCase() || "↗",
         availability: "needs_connection" as const,
         connectorOnly: true,
@@ -122,13 +122,13 @@ function validateDefinition(
     errors.push(triggerNodes.length ? "Use exactly one manual trigger." : "Add one manual trigger to start the workflow.");
   }
   if (nodes.some((node) => !supportedTypes.has(node.type))) {
-    errors.push("This workflow contains an operation that is not enabled in the current runner.");
+    errors.push("This workflow contains a step that can’t run yet.");
   }
   for (const node of nodes) {
     const operation = providerNodeByType.get(node.type);
     if (!operation) continue;
     if (!runnableNodeTypes.has(node.type)) {
-      errors.push(`${operation.title.split(" · ")[0]} operations are not enabled in this deployment.`);
+      errors.push(`${operation.title.split(" · ")[0]} workflow steps aren’t available yet.`);
     }
     const connectionId = node.config.connection_record_id;
     if (!workspaceConnections.some((connection) => connection.id === connectionId && connection.provider === operation.provider)) {
@@ -183,7 +183,7 @@ function validateDefinition(
       if (nextCount === 0) ready.push(target);
     }
   }
-  if (orderedCount !== nodes.length) errors.push("Connections contain a cycle. Remove an edge to make the flow executable.");
+  if (orderedCount !== nodes.length) errors.push("Workflow connections contain a loop. Remove an edge to continue.");
 
   if (triggerNodes.length === 1) {
     const reachable = new Set<string>([triggerNodes[0].id]);
@@ -262,7 +262,7 @@ export default function WorkflowEditorPage() {
         const providers = catalogResult.status === "fulfilled" ? catalogResult.value : [];
         setProviderCatalog(providers);
         setProviderCatalogLoaded(catalogResult.status === "fulfilled");
-        setProviderCatalogError(catalogResult.status === "rejected" ? "Could not load configured Nango apps. Open Integrations to check the connection." : "");
+        setProviderCatalogError(catalogResult.status === "rejected" ? "The app list isn’t available right now." : "");
         setRunnableNodeTypeList(providers.filter((provider) => provider.workflow_ready).flatMap((provider) => provider.runnable_operations.map((operation) => operation.type)));
       });
     }).catch((requestError: unknown) => {
@@ -628,7 +628,7 @@ export default function WorkflowEditorPage() {
             }) : <div className="canvas-empty"><span className="empty-glyph">◇</span><h2>This workflow has no steps yet</h2><p>Start with a manual trigger, then add an action to shape the result.</p><button className="button button-primary button-compact" type="button" onClick={() => addNode("trigger.manual", "Manual Trigger")}>Add a manual trigger</button></div>}
           </div>
         </div>
-        <div className="canvas-footer"><span>{definition.nodes.length} nodes</span><span>{definition.connections.length} connections</span><span className={`canvas-readiness ${validation.isValid ? "is-ready" : "needs-work"}`}>{validation.isValid ? "Ready to run" : `${validation.errors.length} checks need attention`}</span><span className="sandbox-notice">{runnableProviderNames.length ? `${runnableProviderNames.join(" and ")} actions use restricted egress.` : "Only registered operations can run; other catalog nodes are marked Coming soon."}</span></div>
+        <div className="canvas-footer"><span>{definition.nodes.length} nodes</span><span>{definition.connections.length} connections</span><span className={`canvas-readiness ${validation.isValid ? "is-ready" : "needs-work"}`}>{validation.isValid ? "Ready to run" : `${validation.errors.length} checks need attention`}</span><span className="sandbox-notice">{runnableProviderNames.length ? `${runnableProviderNames.join(" and ")} steps are available.` : "Only steps marked Live can run."}</span></div>
       </section>
       <aside className="builder-panel">
         <div className="builder-tabs" role="tablist" aria-label="Workflow sidebar">
@@ -639,12 +639,12 @@ export default function WorkflowEditorPage() {
           <div className="builder-heading"><div><p className="section-label">Saved changes</p><h2>Version history</h2></div><span className="history-version-count">{versions.length}</span></div>
           <div className="history-version-list">{versions.length ? versions.map((version) => <div className="version-row" key={version.id}><strong>Version {version.version_number}</strong><small>{new Date(version.created_at).toLocaleDateString()}</small></div>) : <p className="muted-copy">Your first save creates a version.</p>}</div>
           <section className={`graph-validation ${validation.isValid ? "graph-valid" : "graph-invalid"}`} aria-label="Graph validation">
-            <div><span className="validation-mark" aria-hidden="true">{validation.isValid ? "✓" : "!"}</span><strong>{validation.isValid ? "Graph is executable" : "Check this graph"}</strong></div>
-            {validation.isValid ? <p>One manual trigger starts a connected flow. Save a version before running it.</p> : <ul>{validation.errors.map((message) => <li key={message}>{message}</li>)}</ul>}
+            <div><span className="validation-mark" aria-hidden="true">{validation.isValid ? "✓" : "!"}</span><strong>{validation.isValid ? "Ready to run" : "Check this workflow"}</strong></div>
+            {validation.isValid ? <p>This workflow is ready to run. Save a version before starting it.</p> : <ul>{validation.errors.map((message) => <li key={message}>{message}</li>)}</ul>}
           </section>
           <section className="history-run-status" aria-label="Latest run status">
             <div className="history-run-heading"><div><p className="section-label">Execution</p><strong>Latest run</strong></div><span className={`status-pill status-${executionStatus ?? "idle"}`}>{executionStatus ?? "Not run yet"}</span></div>
-            {latestExecutionId ? <Link className="history-run-link" href={`/history/${latestExecutionId}`}>Open run details <span aria-hidden="true">↗</span></Link> : <p className="muted-copy">Run a saved version to see execution details here.</p>}
+            {latestExecutionId ? <Link className="history-run-link" href={`/workflows/${params.workflowId}/runs/${latestExecutionId}`}>Open run details <span aria-hidden="true">↗</span></Link> : <p className="muted-copy">Run a saved version to see execution details here.</p>}
             {executionSteps.map((step) => {
               const stepNode = step.node_id ? nodesById.get(step.node_id) : undefined;
               return <div className="history-step-row" key={step.id}><span>{stepNode ? nodeLabel(stepNode) : "Execution"}</span><span className={`execution-step-state execution-step-${step.status}`}>{step.status}</span></div>;
@@ -683,15 +683,15 @@ export default function WorkflowEditorPage() {
               <label className="node-field">Message<textarea aria-label="Slack message" value={String(selectedNode.config.text ?? "")} onChange={(event) => updateSelectedNode("text", event.target.value)} placeholder="Message to post" rows={4} /></label>
             </>}
           </>}
-          {selectedDescriptor?.provider && !selectedProvider && <div className="node-app-connect-note"><p>{selectedNangoProvider?.connectable ? "This app has a configured Nango integration. Connect an account through Sturdy Integrations; unsupported operations remain unavailable." : selectedNangoProvider ? "No integration for this app is configured in the selected Nango environment yet." : providerCatalogLoaded ? "This provider is not listed in the selected Nango environment." : "Nango catalog status for this app is unavailable. Check Integrations before connecting."}</p><Link href={`/integrations?provider=${encodeURIComponent(selectedDescriptor.provider)}`}>Open Integrations <span aria-hidden="true">↗</span></Link></div>}
-          {selectedAvailability === "coming_soon" && <div className="node-not-ready-note"><strong>Not available to run yet</strong><p>This node can be placed in a draft, but this operation is not enabled in the current runner.</p></div>}
+          {selectedDescriptor?.provider && !selectedProvider && <div className="node-app-connect-note"><p>{selectedNangoProvider?.connectable ? "This app can be connected from Integrations. Some apps may not have workflow steps yet." : selectedNangoProvider ? "This app isn’t ready to connect yet." : providerCatalogLoaded ? "This app isn’t available to connect yet." : "We couldn’t check whether this app can be connected. Try again in Integrations."}</p><Link href={`/integrations?provider=${encodeURIComponent(selectedDescriptor.provider)}`}>Open Integrations <span aria-hidden="true">↗</span></Link></div>}
+          {selectedAvailability === "coming_soon" && <div className="node-not-ready-note"><strong>Not available to use yet</strong><p>This step can be added to a draft, but it can’t run in a workflow yet.</p></div>}
           <div className="node-inspector-actions">
             <button className="button button-secondary button-compact" type="button" onClick={() => { setConnectionSourceId(selectedNode.id); setNotice(""); }}>Connect from this node</button>
             <button className="button button-danger-quiet button-compact" type="button" onClick={removeSelectedNode}>Delete node</button>
           </div>
-          <p className="muted-copy">Provider credentials stay in their connection record, never in node settings.</p>
+          <p className="muted-copy">Connected app sign-in details stay private and aren’t included in workflow settings.</p>
         </> : <>
-          <div className="builder-heading"><div><p className="section-label">Build</p><h2>Node library</h2></div><span className="runnable-tag">{runnableNodeTypes.size + 2} runnable</span></div>
+          <div className="builder-heading"><div><p className="section-label">Build</p><h2>Node library</h2></div><span className="runnable-tag">{runnableNodeTypes.size + 2} live</span></div>
           <label className="node-search"><span aria-hidden="true">⌕</span><input aria-label="Search nodes" placeholder="Search nodes" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} /></label>
           {pendingAddSourceId && <div className="inline-add-context" role="status"><span>Adding after <strong>{nodeLabel(nodesById.get(pendingAddSourceId) ?? { id: "", type: "Node", config: {}, position_x: 0, position_y: 0 })}</strong></span><button type="button" onClick={() => setPendingAddSourceId(null)}>Clear</button></div>}
           <Link className="ai-builder-entry" href="/workflows#ai-workflow-title"><span aria-hidden="true">✧</span><span><strong>Describe what you want built</strong><small>Ask Sturdy-v1 for a reviewable draft</small></span><span aria-hidden="true">↗</span></Link>
@@ -700,8 +700,8 @@ export default function WorkflowEditorPage() {
             <span><i className="catalog-status-dot status-needs-connection" />Needs connection</span>
             <span><i className="catalog-status-dot status-coming-soon" />Coming soon</span>
           </div>
-          {providerCatalogError && <p className="node-library-message" role="status">{providerCatalogError} <Link href="/integrations">Open Integrations</Link>.</p>}
-          {!providerCatalogLoaded && !providerCatalogError && <p className="node-library-message" role="status">Loading apps configured for Sturdy…</p>}
+          {providerCatalogError && <p className="node-library-message" role="status">The app list isn’t available right now. <Link href="/integrations">Try Integrations</Link>.</p>}
+          {!providerCatalogLoaded && !providerCatalogError && <p className="node-library-message" role="status">Loading apps…</p>}
           {searchSuggestion && visibleCatalog.length > 0 && <p className="node-search-suggestion">Showing close matches for <strong>{searchSuggestion}</strong></p>}
           <div className="node-library-list">
             {nodeCategories.map((category) => {
@@ -725,10 +725,6 @@ export default function WorkflowEditorPage() {
                       {node.connectorOnly
                         ? <span className="catalog-availability availability-needs_connection">Open Integrations to connect</span>
                         : <span className={`catalog-availability availability-${availability}`}>{availabilityLabel[availability]}</span>}
-                      {node.provider && !node.connectorOnly && node.nangoIntegrationCount ? <span className="catalog-nango-status">{node.nangoIntegrationCount} Nango setup{node.nangoIntegrationCount === 1 ? "" : "s"} · {node.authMode}</span> : null}
-                      {node.provider && !node.connectorOnly && node.nangoIntegrationCount && !providerCatalog.find((provider) => provider.provider === node.provider)?.workflow_ready
-                        ? <span className="catalog-nango-status">Registered operation · execution unavailable</span>
-                        : null}
                     </span>
                     <span className={`catalog-add ${canAdd ? "" : "catalog-add-disabled"}`} aria-hidden="true">{node.connectorOnly ? "↗" : canAdd ? "＋" : "✓"}</span>
                   </>;
@@ -738,10 +734,10 @@ export default function WorkflowEditorPage() {
                 })}</div>}
               </details>;
             })}
-            {providerCatalogLoaded && !catalogNodes.some((node) => node.category === "Apps") && !searchQuery.trim() && <div className="node-library-empty"><strong>No apps are configured in Nango yet.</strong><span>Configure an integration in Nango, then refresh this catalog.</span><Link href="/integrations">Open Integrations</Link></div>}
-            {!visibleCatalog.length && <div className="node-library-empty"><strong>No nodes match “{searchQuery}”.</strong><span>Try a shorter name, app, or action. Only apps configured in Nango appear here.</span><Link href="/integrations">Browse configured apps</Link></div>}
+            {providerCatalogLoaded && !catalogNodes.some((node) => node.category === "Apps") && !searchQuery.trim() && <div className="node-library-empty"><strong>No apps are available to add yet.</strong><span>Connect an app in Integrations to see whether it has workflow steps.</span><Link href="/integrations">Browse apps</Link></div>}
+            {!visibleCatalog.length && <div className="node-library-empty"><strong>No nodes match “{searchQuery}”.</strong><span>Try a shorter name, app, or action.</span><Link href="/integrations">Browse apps</Link></div>}
           </div>
-          <p className="node-library-note">Only registered and tested operations can run. Connection-only apps link to Integrations and are not added as workflow steps.</p>
+          <p className="node-library-note">Some apps can be connected today but aren’t usable in a workflow yet. Steps marked Live are ready to add.</p>
           {adding && <div className="builder-hint" role="status">Choose a node or drag it onto the canvas.</div>}
         </>}
         {trigger && <span className="visually-hidden">Trigger node: {nodeLabel(trigger)}</span>}
