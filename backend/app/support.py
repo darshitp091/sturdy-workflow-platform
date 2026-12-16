@@ -2,7 +2,7 @@ import json
 import re
 from typing import Any
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException
@@ -23,6 +23,15 @@ SECRET_ASSIGNMENT_PATTERN = re.compile(
 URL_PATTERN = re.compile(r"https?://[^\s]+", re.IGNORECASE)
 SUPPORT_ROLES = {"owner", "admin", "member", "viewer"}
 SUPPORT_STAFF_ROLES = {"owner", "admin"}
+SUPPORT_ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024
+SUPPORT_ATTACHMENT_MAX_COUNT = 5
+SUPPORT_ATTACHMENT_TYPES = {
+    "application/pdf",
+    "image/jpeg",
+    "image/png",
+    "text/csv",
+    "text/plain",
+}
 
 
 def redact_for_ai(value: str) -> str:
@@ -137,7 +146,12 @@ async def create_support_ticket(
     if email_delivery_configured():
         email = context.user.get("email")
         ticket_url = f"{settings.public_app_url}/support"
-        if isinstance(email, str) and email.strip() and message_row.get("id"):
+        customer_email_enabled = await _support_update_email_enabled(
+            str(workspace["organization_id"]),
+            str(context.user["id"]),
+            access_token=context.access_token,
+        )
+        if isinstance(email, str) and email.strip() and message_row.get("id") and customer_email_enabled:
             notifications["customer"] = await _send_support_message_email(
                 recipient=email,
                 heading="We received your request",
@@ -149,6 +163,8 @@ async def create_support_ticket(
                 idempotency_key=f"support-ticket:{ticket['id']}:customer:{message_row['id']}",
                 reply_to=settings.support_reply_to or None,
             )
+        elif not customer_email_enabled:
+            notifications["customer"] = "disabled_by_preference"
         if settings.support_inbox_email.strip() and message_row.get("id"):
             notifications["support_inbox"] = await _send_support_message_email(
                 recipient=settings.support_inbox_email,
@@ -200,6 +216,16 @@ async def get_support_ticket(context: AuthContext, *, workspace_id: UUID, ticket
             "order": "created_at.asc",
         },
     )
+    attachments = await supabase_request(
+        "rest/v1/support_ticket_attachments",
+        context.access_token,
+        params={
+            "select": "id,file_name,content_type,file_size,created_at",
+            "organization_id": f"eq.{workspace['organization_id']}",
+            "ticket_id": f"eq.{ticket_id}",
+            "order": "created_at.asc",
+        },
+    )
     drafts = []
     if role in SUPPORT_STAFF_ROLES:
         drafts = await supabase_request(
@@ -215,11 +241,153 @@ async def get_support_ticket(context: AuthContext, *, workspace_id: UUID, ticket
     return {
         "ticket": ticket,
         "messages": messages,
+        "attachments": attachments,
         "ai_draft": drafts[0] if drafts else None,
         "can_manage": role in SUPPORT_STAFF_ROLES,
         "ai_available": _support_ai_ready(),
         "email_delivery_configured": support_notifications_configured(),
     }
+
+
+async def _support_storage_request(
+    *,
+    method: str,
+    object_path: str,
+    access_token: str,
+    content: bytes | None = None,
+    content_type: str | None = None,
+    admin: bool = False,
+) -> bytes:
+    settings = get_settings()
+    api_key = settings.supabase_service_role_key if admin else settings.supabase_anon_key
+    if not settings.supabase_url or not api_key:
+        raise HTTPException(status_code=503, detail="Support attachments are not available right now.")
+    headers = {"apikey": api_key, "Authorization": f"Bearer {access_token}"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    if method == "POST":
+        headers["x-upsert"] = "false"
+    try:
+        async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+            response = await client.request(
+                method,
+                f"{settings.supabase_url}/storage/v1/object/support-attachments/{object_path}",
+                headers=headers,
+                content=content,
+            )
+    except httpx.TimeoutException as error:
+        raise HTTPException(status_code=504, detail="The attachment service timed out.") from error
+    except httpx.RequestError as error:
+        raise HTTPException(status_code=502, detail="The attachment service is unavailable.") from error
+    if response.status_code >= 400:
+        raise HTTPException(status_code=502, detail="The attachment could not be saved or opened.")
+    return response.content
+
+
+async def upload_support_attachment(
+    context: AuthContext,
+    *,
+    workspace_id: UUID,
+    ticket_id: UUID,
+    file_name: str,
+    content_type: str,
+    content: bytes,
+) -> dict[str, Any]:
+    workspace, ticket, role = await _ticket_context(context, workspace_id, ticket_id)
+    if role not in {"owner", "admin", "member"}:
+        raise HTTPException(status_code=403, detail="This workspace role cannot attach files.")
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if not content or len(content) > SUPPORT_ATTACHMENT_MAX_BYTES or media_type not in SUPPORT_ATTACHMENT_TYPES:
+        raise HTTPException(status_code=422, detail="Choose a PDF, PNG, JPEG, CSV, or text file up to 5 MB.")
+    existing_attachments = await supabase_request(
+        "rest/v1/support_ticket_attachments",
+        context.access_token,
+        params={
+            "select": "file_size",
+            "organization_id": f"eq.{workspace['organization_id']}",
+            "workspace_id": f"eq.{workspace_id}",
+            "ticket_id": f"eq.{ticket_id}",
+            "limit": str(SUPPORT_ATTACHMENT_MAX_COUNT),
+        },
+    )
+    if len(existing_attachments) >= SUPPORT_ATTACHMENT_MAX_COUNT:
+        raise HTTPException(status_code=422, detail="A request can have up to 5 attachments.")
+    if sum(int(item.get("file_size", 0)) for item in existing_attachments) + len(content) > SUPPORT_ATTACHMENT_MAX_BYTES * SUPPORT_ATTACHMENT_MAX_COUNT:
+        raise HTTPException(status_code=422, detail="The total attachment size is too large.")
+    normalized_name = file_name.replace("\\", "/").rsplit("/", 1)[-1]
+    normalized_name = re.sub(r"[\x00-\x1f\x7f]", "", normalized_name).strip()[:180]
+    if not normalized_name:
+        normalized_name = "support-attachment"
+    object_path = f"{workspace['organization_id']}/{workspace_id}/{ticket_id}/{uuid4().hex}"
+    await _support_storage_request(
+        method="POST",
+        object_path=object_path,
+        access_token=context.access_token,
+        content=content,
+        content_type=media_type,
+    )
+    try:
+        result = await admin_supabase_request(
+            "rest/v1/support_ticket_attachments",
+            method="POST",
+            params={"select": "id,file_name,content_type,file_size,created_at"},
+            payload={
+                "organization_id": workspace["organization_id"],
+                "workspace_id": str(workspace_id),
+                "ticket_id": str(ticket_id),
+                "uploaded_by": context.user["id"],
+                "object_path": object_path,
+                "file_name": normalized_name,
+                "content_type": media_type,
+                "file_size": len(content),
+            },
+            prefer="return=representation",
+        )
+        if not isinstance(result, list) or not result:
+            raise HTTPException(status_code=502, detail="The attachment could not be saved.")
+        return result[0]
+    except Exception:
+        try:
+            await _support_storage_request(
+                method="DELETE",
+                object_path=object_path,
+                access_token=get_settings().supabase_service_role_key,
+                admin=True,
+            )
+        except HTTPException:
+            pass
+        raise
+
+
+async def download_support_attachment(
+    context: AuthContext,
+    *,
+    workspace_id: UUID,
+    ticket_id: UUID,
+    attachment_id: UUID,
+) -> tuple[bytes, str, str]:
+    workspace, _, _ = await _ticket_context(context, workspace_id, ticket_id)
+    attachments = await supabase_request(
+        "rest/v1/support_ticket_attachments",
+        context.access_token,
+        params={
+            "select": "object_path,file_name,content_type",
+            "id": f"eq.{attachment_id}",
+            "organization_id": f"eq.{workspace['organization_id']}",
+            "workspace_id": f"eq.{workspace_id}",
+            "ticket_id": f"eq.{ticket_id}",
+            "limit": "1",
+        },
+    )
+    if not attachments:
+        raise HTTPException(status_code=404, detail="Attachment not found.")
+    attachment = attachments[0]
+    content = await _support_storage_request(
+        method="GET",
+        object_path=attachment["object_path"],
+        access_token=context.access_token,
+    )
+    return content, str(attachment["file_name"]), str(attachment["content_type"])
 
 
 async def add_support_message(
@@ -260,7 +428,11 @@ async def add_support_message(
                 author = await admin_supabase_request(f"auth/v1/admin/users/{ticket['created_by']}")
                 user_record = author.get("user", author) if isinstance(author, dict) else {}
                 recipient = user_record.get("email") if isinstance(user_record, dict) else None
-                if isinstance(recipient, str) and recipient.strip():
+                customer_email_enabled = await _support_update_email_enabled(
+                    str(workspace["organization_id"]),
+                    str(ticket["created_by"]),
+                )
+                if isinstance(recipient, str) and recipient.strip() and customer_email_enabled:
                     delivery_status = await _send_support_message_email(
                         recipient=recipient,
                         heading="A reply from Sturdy Support",
@@ -272,25 +444,35 @@ async def add_support_message(
                         idempotency_key=f"support-message:{result['id']}",
                         reply_to=settings.support_reply_to or None,
                     )
+                elif not customer_email_enabled:
+                    delivery_status = "not_applicable"
+                    await admin_supabase_request(
+                        "rest/v1/support_ticket_messages",
+                        method="PATCH",
+                        params={"id": f"eq.{result['id']}", "organization_id": f"eq.{workspace['organization_id']}"},
+                        payload={"delivery_status": delivery_status},
+                    )
+                    message_row = {**result, "delivery_status": delivery_status}
             except HTTPException:
                 delivery_status = "failed"
 
-            try:
-                persisted_message = await supabase_request(
-                    "rest/v1/rpc/mark_support_ticket_message_delivery",
-                    context.access_token,
-                    method="POST",
-                    payload={
-                        "p_workspace_id": str(workspace_id),
-                        "p_ticket_id": str(ticket_id),
-                        "p_message_id": str(result["id"]),
-                        "p_delivery_status": delivery_status,
-                    },
-                )
-                if isinstance(persisted_message, dict):
-                    message_row = persisted_message
-            except HTTPException:
-                message_row = {**result, "delivery_status": delivery_status}
+            if delivery_status != "not_applicable":
+                try:
+                    persisted_message = await supabase_request(
+                        "rest/v1/rpc/mark_support_ticket_message_delivery",
+                        context.access_token,
+                        method="POST",
+                        payload={
+                            "p_workspace_id": str(workspace_id),
+                            "p_ticket_id": str(ticket_id),
+                            "p_message_id": str(result["id"]),
+                            "p_delivery_status": delivery_status,
+                        },
+                    )
+                    if isinstance(persisted_message, dict):
+                        message_row = persisted_message
+                except HTTPException:
+                    message_row = {**result, "delivery_status": delivery_status}
             notification_sent = delivery_status == "sent"
         elif settings.support_inbox_email.strip():
             notification_sent = await _send_support_message_email(
@@ -306,6 +488,29 @@ async def add_support_message(
             ) == "sent"
 
     return {"message": message_row, "email_notification_sent": notification_sent}
+
+
+async def _support_update_email_enabled(
+    organization_id: str,
+    user_id: str,
+    *,
+    access_token: str | None = None,
+) -> bool:
+    params = {
+        "select": "support_update_emails",
+        "organization_id": f"eq.{organization_id}",
+        "user_id": f"eq.{user_id}",
+        "limit": "1",
+    }
+    try:
+        preferences = (
+            await supabase_request("rest/v1/organization_notification_preferences", access_token, params=params)
+            if access_token
+            else await admin_supabase_request("rest/v1/organization_notification_preferences", params=params)
+        )
+    except HTTPException as error:
+        return error.status_code in {404, 406}
+    return not preferences or bool(preferences[0].get("support_update_emails", True))
 
 
 async def _send_support_message_email(

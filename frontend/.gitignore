@@ -2,3 +2,5 @@
 .env*
 .next-integration-browser-check/
 .next-workflow-test/
+.next-workspace-dev-qa/
+.next-ui-final/

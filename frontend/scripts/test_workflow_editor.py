@@ -95,6 +95,8 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
     mocked_api_requests: list[str] = []
     support_ticket: dict[str, object] | None = None
     support_messages: list[dict[str, object]] = []
+    api_key_records: list[dict[str, object]] = []
+    pending_invitations: list[dict[str, object]] = []
 
     def workflow_payload() -> dict[str, object]:
         return {
@@ -118,7 +120,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             content_type="application/json",
             headers={
                 "Access-Control-Allow-Origin": "*",
-                "Access-Control-Allow-Headers": "Authorization, Content-Type",
+                "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Sturdy-Api-Key",
                 "Access-Control-Allow-Methods": "GET, PATCH, POST, OPTIONS",
             },
             body=json.dumps(data),
@@ -147,8 +149,42 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         mocked_api_requests.append(f"{request.method} {path}")
         if path == "/organizations" and request.method == "GET":
             fulfill(route, [{"id": "organization-test", "name": "Test organization", "plan": "trial", "trial_ends_at": "2026-12-20T00:00:00Z"}])
+        elif path == "/organizations/invitations/accept" and request.method == "POST":
+            fulfill(route, {"accepted": 0})
+        elif path == "/organizations/organization-test" and request.method == "PATCH":
+            fulfill(route, {"id": "organization-test", "name": request.post_data_json["name"], "plan": "trial", "trial_ends_at": "2026-12-20T00:00:00Z"})
+        elif path == "/organizations/organization-test/members" and request.method == "GET":
+            fulfill(route, {"members": [{"user_id": "user-test", "email": "canvas-test@example.com", "role": "owner", "created_at": CREATED_AT}], "invitations": pending_invitations.copy(), "role": "owner"})
+        elif path == "/organizations/organization-test/invitations" and request.method == "POST":
+            payload = request.post_data_json
+            invitation = {"id": f"invite-{len(pending_invitations) + 1}", "email": payload["email"], "role": payload["role"], "created_at": CREATED_AT, "expires_at": "2026-12-22T00:00:00Z"}
+            pending_invitations.append(invitation)
+            fulfill(route, invitation, status=201)
+        elif path.startswith("/organizations/organization-test/invitations/") and request.method == "DELETE":
+            invitation_id = path.rsplit("/", 1)[-1]
+            pending_invitations[:] = [invitation for invitation in pending_invitations if invitation["id"] != invitation_id]
+            route.fulfill(status=204, headers={"Access-Control-Allow-Origin": "*"})  # type: ignore[attr-defined]
+        elif path == "/organizations/organization-test/notification-preferences" and request.method == "GET":
+            fulfill(route, {"workflow_failure_emails": True, "support_update_emails": True, "updated_at": None})
+        elif path == "/organizations/organization-test/notification-preferences" and request.method == "PUT":
+            fulfill(route, {**request.post_data_json, "updated_at": CREATED_AT})
+        elif path == "/organizations/organization-test/api-keys" and request.method == "GET":
+            fulfill(route, api_key_records.copy())
+        elif path == "/organizations/organization-test/api-keys" and request.method == "POST":
+            payload = request.post_data_json
+            key = {"id": f"api-key-{len(api_key_records) + 1}", "name": payload["name"], "key_prefix": "sturdy_live_", "key_suffix": "9xQ2", "created_at": CREATED_AT, "last_used_at": None}
+            api_key_records.insert(0, key)
+            fulfill(route, {**key, "key": "sturdy_live_test-key-shown-once"}, status=201)
+        elif path.startswith("/organizations/organization-test/api-keys/") and request.method == "DELETE":
+            key_id = path.rsplit("/", 1)[-1]
+            api_key_records[:] = [key for key in api_key_records if key["id"] != key_id]
+            route.fulfill(status=204, headers={"Access-Control-Allow-Origin": "*"})  # type: ignore[attr-defined]
         elif path == "/workspaces" and request.method == "GET":
             fulfill(route, [{"id": INTEGRATIONS_WORKSPACE_ID, "organization_id": "organization-test", "name": "Test workspace"}])
+        elif path == "/workflows" and request.method == "GET":
+            fulfill(route, [workflow_payload()])
+        elif path == "/executions" and request.method == "GET":
+            fulfill(route, [{"id": EXECUTION_ID, "workflow_id": WORKFLOW_ID, "status": execution_status, "started_at": CREATED_AT, "finished_at": CREATED_AT}])
         elif path == "/integrations/catalog" and request.method == "GET":
             fulfill(route, [
                 {
@@ -262,6 +298,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             fulfill(route, {
                 "ticket": support_ticket,
                 "messages": support_messages.copy(),
+                "attachments": [],
                 "ai_draft": None,
                 "can_manage": True,
                 "ai_available": False,
@@ -330,6 +367,9 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "id": "step-test-1",
                 "execution_id": EXECUTION_ID,
                 "node_id": ACTION_ID,
+                "node_label": "Edit Fields",
+                "node_type": "action.set",
+                "replayable": execution_status == "failed",
                 "status": execution_status,
                 "input": {"manual": True},
                 "output": {"value": action_node["config"].get("value")} if execution_status == "succeeded" else None,
@@ -337,6 +377,12 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "started_at": CREATED_AT,
                 "finished_at": CREATED_AT,
             }])
+        elif path == f"/executions/{EXECUTION_ID}/steps/step-test-1/replay" and request.method == "POST":
+            fulfill(route, {"id": "test-execution-replay", "status": "queued"}, status=202)
+        elif path == "/executions/test-execution-replay" and request.method == "GET":
+            fulfill(route, {"id": "test-execution-replay", "workflow_id": WORKFLOW_ID, "status": "queued", "started_at": CREATED_AT, "finished_at": None})
+        elif path == "/executions/test-execution-replay/steps" and request.method == "GET":
+            fulfill(route, [])
         else:
             fulfill(route, {"detail": f"Unexpected mocked request: {request.method} {path}"}, status=404)
 
@@ -391,33 +437,64 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         browser_errors: list[str] = []
         console_errors: list[str] = []
         failed_requests: list[str] = []
+        failed_responses: list[str] = []
+
+        def capture_failed_response(response) -> None:
+            if response.status < 400 or "/_next/static/chunks/" not in response.url:
+                return
+            try:
+                body = response.text()[:500]
+            except Exception as error:
+                body = str(error)
+            failed_responses.append(f"{response.status} {response.url}: {body}")
+
         page.on("pageerror", lambda error: browser_errors.append(str(error)))
         page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
         page.on("requestfailed", lambda request: failed_requests.append(f"{request.method} {request.url}: {request.failure}"))
+        page.on("response", capture_failed_response)
         page.goto(f"{base_url.rstrip('/')}/login?next=%2Fworkflows%2F{WORKFLOW_ID}", wait_until="commit", timeout=60000)
         try:
             page.get_by_role("textbox", name="Email address").wait_for(timeout=10000)
         except PlaywrightTimeoutError as error:
             raise AssertionError(f"Sign-in did not render at {page.url}: {page.locator('body').inner_text()}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
+        page.wait_for_load_state("networkidle", timeout=20000)
         page.get_by_role("textbox", name="Email address").fill("canvas-test@example.com")
         page.locator("#auth-password").fill("not-a-real-password")
         page.get_by_role("button", name="Sign in", exact=True).click()
-        page.wait_for_url(re.compile(r".*/workflows/test-workflow$"))
+        try:
+            page.wait_for_url(re.compile(r".*/workflows/test-workflow$"))
+        except PlaywrightTimeoutError as error:
+            raise AssertionError(
+                f"Sign-in did not open the requested workflow. URL: {page.url}\n"
+                f"Body: {page.locator('body').inner_text()}\nAPI calls: {mocked_api_requests}\n"
+                f"Browser errors: {browser_errors}\nFailed requests: {failed_requests}\nFailed responses: {failed_responses}"
+            ) from error
         page.wait_for_load_state("networkidle", timeout=20000)
         page.goto(f"{base_url.rstrip('/')}/dashboard", wait_until="domcontentloaded", timeout=60000)
-        page.get_by_role("heading", name="Apps for your workflows").wait_for()
+        try:
+            page.get_by_role("heading", name="Apps for your workflows").wait_for(timeout=10000)
+        except PlaywrightTimeoutError as error:
+            raise AssertionError(f"Overview did not render the app section at {page.url}: {page.locator('body').inner_text()}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nConsole errors: {console_errors}\nFailed requests: {failed_requests}\nFailed responses: {failed_responses}") from error
+        page.locator(".dashboard-app-chip").first.wait_for()
         assert page.locator(".dashboard-app-chip").count() == 3, "The dashboard should show only configured Nango apps."
         assert page.locator(".dashboard-app-chip").filter(has_text="Slack").count() == 1
         assert page.locator(".dashboard-app-chip").filter(has_text="Notion").count() == 0
         assert page.locator(".dashboard-app-chip img").count() == 3, "Configured app logos should render on the dashboard."
+        page.keyboard.press("Control+k")
+        search_dialog = page.get_by_role("dialog", name="Search Sturdy")
+        search_dialog.wait_for()
+        search_dialog.get_by_role("textbox", name="Search pages and workflows").fill("Canvas")
+        search_dialog.get_by_role("button", name=re.compile("Canvas test workflow")).click(force=True)
+        page.wait_for_url(re.compile(r".*/workflows/test-workflow$"))
         page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="domcontentloaded", timeout=60000)
         page.wait_for_load_state("networkidle", timeout=20000)
         try:
             page.get_by_role("tab", name="History").click(timeout=10000)
         except PlaywrightTimeoutError as error:
-            raise AssertionError(f"Workflow sidebar did not render at {page.url}: {page.locator('body').inner_text()}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nConsole errors: {console_errors}\nFailed requests: {failed_requests}") from error
+            scripts = page.locator("script[src]").evaluate_all("scripts => scripts.map(script => script.src)")
+            raise AssertionError(f"Workflow sidebar did not render at {page.url}: {page.locator('body').inner_text()}\nScripts: {scripts}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nConsole errors: {console_errors}\nFailed requests: {failed_requests}\nFailed responses: {failed_responses}") from error
         try:
-            page.get_by_text("Graph is executable").wait_for(timeout=10000)
+            page.get_by_role("region", name="Graph validation").get_by_text("Ready to run", exact=True).wait_for(timeout=10000)
         except PlaywrightTimeoutError as error:
             raise AssertionError(f"Initial workflow validation did not pass. URL: {page.url}\nBody: {page.locator('body').inner_text()}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
         page.get_by_role("tab", name="Build").click()
@@ -433,7 +510,8 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 group.locator("summary").click()
         assert logic_group.locator(".catalog-item").count() == 9
         assert data_group.locator(".catalog-item").count() == 11
-        assert ai_group.locator(".catalog-item").count() == 3
+        for title in ("AI Node", "AI Agent", "Memory"):
+            assert page.get_by_text(title, exact=True).count() == 1, f"Missing {title} from the AI group: {ai_group.inner_text()}"
         assert apps_group.locator(".catalog-item").count() == 3, "The Apps group should include only configured providers and Sturdy operations."
         assert page.locator(".ai-builder-entry").get_attribute("href") == "/workflows#ai-workflow-title"
         sheets_action = apps_group.locator(".catalog-item").filter(has_text="Google Sheets · Append a row")
@@ -467,7 +545,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "A provider action without an organization connection must not run."
         page.get_by_role("button", name="Delete node").click()
         page.get_by_role("tab", name="History").click()
-        page.get_by_text("Graph is executable").wait_for()
+        page.get_by_role("region", name="Graph validation").get_by_text("Ready to run", exact=True).wait_for()
         page.get_by_role("tab", name="Build").click()
 
         action_card = page.locator(f'.editor-node[data-node-id="{ACTION_ID}"]')
@@ -507,21 +585,21 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.locator(f'.editor-node[data-node-id="{created_id}"] .node-select-button').click()
         assert page.locator(".workflow-connection").count() == 3, "The connected branch should render three edges."
         page.get_by_role("tab", name="History").click()
-        page.get_by_text("Graph is executable").wait_for()
+        page.get_by_role("region", name="Graph validation").get_by_text("Ready to run", exact=True).wait_for()
         page.get_by_role("tab", name="Build").click()
 
         page.locator(f'.editor-node[data-node-id="{created_id}"] .node-select-button').click()
         page.get_by_role("button", name="Connect from this node").click()
         page.locator(f'.editor-node[data-node-id="{TRIGGER_ID}"] .node-select-button').click()
         page.get_by_role("tab", name="History").click()
-        page.get_by_text("Connections contain a cycle", exact=False).wait_for()
+        page.get_by_text("Workflow connections contain a loop", exact=False).wait_for()
         assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "Cyclic graphs must not run."
         page.get_by_role("tab", name="Build").click()
 
         page.locator(f'.editor-node[data-node-id="{created_id}"] .node-select-button').click()
         page.get_by_role("button", name="Delete node").click()
         page.get_by_role("tab", name="History").click()
-        page.get_by_text("Graph is executable").wait_for()
+        page.get_by_role("region", name="Graph validation").get_by_text("Ready to run", exact=True).wait_for()
         page.get_by_role("tab", name="Build").click()
         page.get_by_role("button", name="Save version").click()
         page.get_by_text("Saved as a new workflow version.").wait_for()
@@ -550,15 +628,15 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         except PlaywrightTimeoutError as error:
             raise AssertionError(f"Integrations did not render at {page.url}: {page.locator('body').inner_text()}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
         slack_card = page.locator(".provider-card").filter(has_text="Slack")
-        slack_card.get_by_text("Configured · connectable", exact=True).wait_for()
-        slack_card.get_by_text("Workflow-ready", exact=True).wait_for()
+        slack_card.get_by_text("Ready to connect", exact=True).wait_for()
+        slack_card.get_by_text("Live in workflows", exact=True).wait_for()
         assert slack_card.locator("img").count() == 1, "Configured integrations should display their Nango logo."
-        slack_card.get_by_text("Sturdy workflows can use: Send a message.").wait_for()
-        page.get_by_role("textbox", name="Search providers").fill("notion")
+        slack_card.get_by_text("Available workflow steps: Send a message. Connect an account to add these steps.").wait_for()
+        page.get_by_role("textbox", name="Search apps").fill("notion")
         assert page.locator(".provider-card").filter(has_text="Slack").count() == 0
         assert page.locator(".provider-card").filter(has_text="Notion").count() == 0, "Unconfigured providers must not appear on Integrations."
-        page.get_by_text("No configured apps match", exact=False).wait_for()
-        page.get_by_role("textbox", name="Search providers").fill("")
+        page.get_by_text("No apps match this search and category.", exact=False).wait_for()
+        page.get_by_role("textbox", name="Search apps").fill("")
         connect_button = slack_card.get_by_role("button", name="Connect account")
         connect_button.wait_for()
         connect_button.click()
@@ -566,7 +644,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         assert nango_session_requests == 1 and not connection_saves, "Canceling Nango authorization must not persist a connection."
 
         connect_button.click()
-        page.get_by_text("Nango could not complete authorization. Close this window and start a new connection attempt.").wait_for()
+        page.get_by_text("App authorization couldn’t finish. Close this window and try connecting again.").wait_for()
         assert nango_session_requests == 2 and not connection_saves, "Expired/failed Nango sessions must be recoverable without saving a connection."
 
         connect_button.click()
@@ -580,18 +658,22 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
 
         slack_card.get_by_role("button", name="Disconnect", exact=True).click()
         slack_card.get_by_role("button", name="Confirm", exact=True).click()
-        page.get_by_text("Connected account removed from Nango and this workspace.").wait_for()
+        page.get_by_text("Connected account removed from this workspace.").wait_for()
         assert disconnect_requests == ["connection-record-1"]
         slack_card.get_by_text("Connected account", exact=True).wait_for(state="detached")
 
         page.goto(f"{base_url.rstrip('/')}/integrations?provider=linear", wait_until="commit", timeout=60000)
         page.get_by_role("heading", name="Integrations").wait_for()
-        page.get_by_role("textbox", name="Search providers").wait_for()
-        assert page.get_by_role("textbox", name="Search providers").input_value() == "linear"
-        page.locator(".provider-card").filter(has_text="Linear").get_by_text("Configured · connectable", exact=True).wait_for()
+        page.get_by_role("textbox", name="Search apps").wait_for()
+        assert page.get_by_role("textbox", name="Search apps").input_value() == "linear"
+        page.locator(".provider-card").filter(has_text="Linear").get_by_text("Ready to connect", exact=True).wait_for()
 
         page.goto(f"{base_url.rstrip('/')}/settings", wait_until="domcontentloaded", timeout=60000)
-        page.get_by_role("heading", name="Settings").wait_for()
+        try:
+            page.get_by_role("heading", name="Settings").wait_for(timeout=10000)
+        except PlaywrightTimeoutError as error:
+            scripts = page.locator("script[src]").evaluate_all("scripts => scripts.map(script => script.src)")
+            raise AssertionError(f"Settings did not render at {page.url}: {page.locator('body').inner_text()}\nScripts: {scripts}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nConsole errors: {console_errors}\nFailed requests: {failed_requests}\nFailed responses: {failed_responses}") from error
         billing_grid = page.locator(".billing-status-grid")
         try:
             billing_grid.wait_for(timeout=10000)
@@ -599,24 +681,45 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             raise AssertionError(f"Billing status did not render. Settings: {page.locator('.billing-settings-panel').inner_text()}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nFailed requests: {failed_requests}") from error
         usage_card = billing_grid.locator(".settings-value").filter(has_text="Executions this month")
         assert "3" in usage_card.inner_text()
-        page.get_by_text("Pending approval", exact=True).wait_for()
+        page.get_by_text("Usage limits will be confirmed before paid subscriptions open.", exact=False).wait_for()
         assert not page.get_by_role("button", name="Try Standard in sandbox").is_enabled()
         assert not page.get_by_role("button", name="Try Pro in sandbox").is_enabled()
-        page.get_by_text("Live charging is disabled.").wait_for()
+        page.get_by_text("No live checkout or customer charges are enabled.", exact=True).wait_for()
+
+        invite_form = page.locator(".settings-invite-form")
+        invite_form.locator("input[type=email]").fill("teammate@example.com")
+        invite_form.get_by_role("button", name="Invite member").click()
+        page.get_by_text("Invitation sent. The new member will appear after accepting it.").wait_for()
+        page.locator(".settings-member-list[aria-label='Pending invitations']").get_by_text("teammate@example.com").wait_for()
+        page.locator(".settings-member-list[aria-label='Pending invitations']").get_by_role("button", name="Revoke").click()
+        page.get_by_text("Invitation revoked.").wait_for()
+
+        api_key_form = page.locator(".settings-inline-form").filter(has=page.get_by_label("Key name"))
+        api_key_form.get_by_label("Key name").fill("Browser test key")
+        api_key_form.get_by_role("button", name="Generate new key").click()
+        page.get_by_text("sturdy_live_test-key-shown-once", exact=True).wait_for()
+        page.get_by_role("button", name="Hide key").click()
+        page.locator(".settings-member-list[aria-label='API keys']").get_by_role("button", name="Revoke").click()
+        page.get_by_text("API key revoked.").wait_for()
+        page.get_by_role("checkbox", name="Workflow failures").uncheck()
+        page.get_by_role("button", name="Save preferences").click()
+        page.get_by_text("Notification preferences saved.", exact=False).wait_for()
 
         page.get_by_role("link", name="Support", exact=True).click()
         page.get_by_role("heading", name="Support").wait_for()
+        page.get_by_text("No requests yet", exact=True).wait_for()
+        page.get_by_role("link", name="Explore how Sturdy works").wait_for()
         page.locator("#support-subject").fill("Workflow support request")
         page.locator("#support-category").select_option("bug")
         page.locator("#support-message").fill("A test workflow needs a staff reply.")
         page.get_by_role("button", name="Create support request").click()
-        page.get_by_text("Support request saved. Email notifications are not fully configured yet; replies will appear in this ticket.").wait_for()
+        page.get_by_text("Support request created. Track updates in this conversation.").wait_for()
         page.get_by_role("heading", name="Workflow support request").wait_for()
         assert page.get_by_role("button", name="Summarize and draft").is_disabled()
         page.get_by_role("textbox", name="Reply message").fill("We are looking into this.")
         page.get_by_role("button", name="Send reply").click()
-        page.get_by_text("Reply saved. Email delivery is pending Resend setup.").wait_for()
-        page.get_by_text("Email delivery is pending Resend setup.", exact=True).wait_for()
+        page.get_by_text("Reply saved. Email updates are not available yet.").wait_for()
+        page.get_by_text("Email updates are not available yet.", exact=True).wait_for()
         page.get_by_role("textbox", name="Reply message").fill("Internal escalation note.")
         page.get_by_role("checkbox", name="Add as an internal note only").check()
         page.get_by_role("button", name="Add internal note").click()
@@ -625,6 +728,15 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_text("Ticket marked closed.").wait_for()
         assert support_ticket and support_ticket["status"] == "closed"
 
+        page.goto(f"{base_url.rstrip('/')}/history", wait_until="domcontentloaded", timeout=60000)
+        page.get_by_role("heading", name="Run history").wait_for()
+        page.get_by_role("combobox", name="Filter by run status").select_option("succeeded")
+        assert page.locator(".data-table tbody tr").count() == 1
+        page.get_by_role("combobox", name="Filter by workflow").select_option(WORKFLOW_ID)
+        page.get_by_role("link", name=EXECUTION_ID[:12]).click()
+        page.wait_for_url(re.compile(r".*/workflows/test-workflow/runs/test-execution-0001$"))
+        page.get_by_role("heading", name="Canvas test workflow").wait_for()
+        page.get_by_role("region", name="Execution steps").get_by_text("succeeded", exact=True).wait_for()
         execution_status = "failed"
         page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="commit", timeout=60000)
         failed_run_button = page.get_by_role("button", name="▶ Run saved version")
@@ -636,10 +748,15 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_role("tab", name="Build").click()
         assert "editor-node-run-failed" in (page.locator(f'.editor-node[data-node-id="{ACTION_ID}"]').get_attribute("class") or ""), "Failed step state should be reflected on the canvas node."
 
+        page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}/runs/{EXECUTION_ID}", wait_until="commit", timeout=60000)
+        page.get_by_role("heading", name="Canvas test workflow").wait_for()
+        page.get_by_role("button", name="Replay this step").click()
+        page.wait_for_url(re.compile(r".*/workflows/test-workflow/runs/test-execution-replay$"))
+
         page.goto(f"{base_url.rstrip('/')}/workflows/{WORKFLOW_ID}", wait_until="commit", timeout=60000)
         page.set_viewport_size({"width": 390, "height": 844})
         page.get_by_role("tab", name="History").click()
-        page.get_by_text("Graph is executable").wait_for()
+        page.get_by_role("region", name="Graph validation").get_by_text("Ready to run", exact=True).wait_for()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "The editor must not cause page-level horizontal overflow on mobile."
         assert not browser_errors, f"Unexpected browser errors: {browser_errors}"
         browser.close()

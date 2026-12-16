@@ -93,6 +93,7 @@ export type WorkflowDraftResponse = {
 export type Execution = {
   id: string;
   workflow_id: string;
+  workflow_version_id?: string;
   status: string;
   started_at: string;
   finished_at: string | null;
@@ -108,15 +109,39 @@ export type ExecutionStep = {
   error: unknown;
   started_at: string | null;
   finished_at: string | null;
+  node_key?: string | null;
+  node_type?: string | null;
+  node_label?: string | null;
+  replayable?: boolean;
 };
+
+export type SupportAttachment = {
+  id: string;
+  file_name: string;
+  content_type: string;
+  file_size: number;
+  created_at: string;
+};
+
+const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
+const internalErrorLanguage = /\b(?:Paddle|AnyRouter|Nango|Supabase|Redis|RQ|Docker|API[_ -]?key|server[- ]side|environment variable|feature flag|egress|worker|not configured|configuration)\b/i;
+
+function safeErrorMessage(detail: unknown, status: number): string {
+  if (typeof detail === "string" && detail.trim() && !internalErrorLanguage.test(detail)) return detail;
+  if (status === 401 || status === 403) return "Your session may have expired, or your account may not have access to this action.";
+  if (status === 404) return "We couldn’t find that item. Refresh the page and try again.";
+  if (status === 409) return "This item has changed. Refresh the page and try again.";
+  if (status === 413) return "This file or request is too large.";
+  if (status === 422) return "Check the information and try again.";
+  return "This action isn’t available right now. Please try again shortly.";
+}
 
 export async function apiRequest<T>(
   path: string,
   accessToken: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
-  const response = await fetch(`${baseUrl}${path}`, {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
     cache: "no-store",
     headers: {
@@ -127,18 +152,61 @@ export async function apiRequest<T>(
   });
 
   if (!response.ok) {
-    let message = `Request failed (${response.status}).`;
+    let detail: unknown;
     try {
       const body = (await response.json()) as { detail?: string };
-      if (body.detail) message = body.detail;
-    } catch {
-      // Keep the status message when the server does not return JSON.
-    }
-    throw new Error(message);
+      detail = body.detail;
+    } catch {}
+    throw new Error(safeErrorMessage(detail, response.status));
   }
 
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+export async function uploadSupportAttachment(
+  ticketId: string,
+  workspaceId: string,
+  accessToken: string,
+  file: File,
+): Promise<SupportAttachment> {
+  const query = new URLSearchParams({ workspace_id: workspaceId, filename: file.name });
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  const contentType = file.type || ({ pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", csv: "text/csv", txt: "text/plain" }[extension ?? ""] ?? "application/octet-stream");
+  const response = await fetch(`${apiBaseUrl}/support/tickets/${encodeURIComponent(ticketId)}/attachments?${query}`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": contentType,
+    },
+    body: file,
+  });
+  if (!response.ok) {
+    let detail: unknown;
+    try { detail = (await response.json() as { detail?: unknown }).detail; } catch {}
+    throw new Error(safeErrorMessage(detail, response.status));
+  }
+  return await response.json() as SupportAttachment;
+}
+
+export async function downloadSupportAttachment(
+  ticketId: string,
+  attachmentId: string,
+  workspaceId: string,
+  accessToken: string,
+): Promise<Blob> {
+  const query = new URLSearchParams({ workspace_id: workspaceId });
+  const response = await fetch(`${apiBaseUrl}/support/tickets/${encodeURIComponent(ticketId)}/attachments/${encodeURIComponent(attachmentId)}?${query}`, {
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) {
+    let detail: unknown;
+    try { detail = (await response.json() as { detail?: unknown }).detail; } catch {}
+    throw new Error(safeErrorMessage(detail, response.status));
+  }
+  return await response.blob();
 }
 
 export function formatDate(value: string | null | undefined): string {

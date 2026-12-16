@@ -37,7 +37,9 @@
     ".next-workflow-test/types/**/*.ts",
     ".next-workflow-test/dev/types/**/*.ts",
     ".next-integration-browser-check/types/**/*.ts",
-    ".next-integration-browser-check/dev/types/**/*.ts"
+    ".next-integration-browser-check/dev/types/**/*.ts",
+    ".next-workspace-dev-qa/types/**/*.ts",
+    ".next-workspace-dev-qa/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"
