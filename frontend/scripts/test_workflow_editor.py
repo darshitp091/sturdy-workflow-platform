@@ -518,7 +518,58 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         sheets_action.get_by_text("Coming soon", exact=True).wait_for()
         assert sheets_action.locator("img").count() == 1, "The provider action should use the configured Nango logo."
         linear_card = apps_group.locator(".catalog-item").filter(has_text="Linear")
-        assert linear_card.get_attribute("href") == "/integrations?provider=linear", "Connection-only apps should open Integrations, not create fake workflow nodes."
+        assert linear_card.evaluate("element => element.tagName") == "BUTTON", "Adding a connection-only app must stay in the editor instead of navigating to Integrations."
+        editor_url = page.url
+        canvas = page.locator(".editor-canvas")
+        linear_card.scroll_into_view_if_needed()
+        assert "Linear" in linear_card.inner_text()
+        linear_bounds = linear_card.bounding_box()
+        assert linear_bounds is not None
+        canvas_drop_point = page.evaluate("""() => {
+          const bounds = document.querySelector('.editor-canvas').getBoundingClientRect();
+          const left = Math.max(bounds.left, 0);
+          const top = Math.max(bounds.top, 0);
+          const right = Math.min(bounds.right, window.innerWidth);
+          const bottom = Math.min(bounds.bottom, window.innerHeight);
+          return { x: left + (right - left) / 2, y: top + (bottom - top) / 2 };
+        }""")
+        page.mouse.move(linear_bounds["x"] + linear_bounds["width"] / 2, linear_bounds["y"] + linear_bounds["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(linear_bounds["x"] + linear_bounds["width"] / 2 + 8, linear_bounds["y"] + linear_bounds["height"] / 2 + 8, steps=4)
+        page.mouse.move(canvas_drop_point["x"], canvas_drop_point["y"], steps=12)
+        page.mouse.up()
+        page.locator(".editor-node").filter(has_text="Linear").wait_for(timeout=5000)
+        assert page.url == editor_url, "Adding an app node must not navigate away from the workflow editor."
+        page.locator(".editor-node").filter(has_text="Linear").get_by_text("Needs connection", exact=True).wait_for()
+        page.get_by_role("button", name="Delete node").click()
+        page.get_by_role("textbox", name="Search nodes").fill("Slack")
+        slack_action = apps_group.locator(".catalog-item").filter(has_text="Send a message")
+        slack_action.click()
+        page.get_by_label("Slack channel ID").fill("C0123456789")
+        page.get_by_label("Slack message").fill("A safe draft message")
+        page.get_by_role("button", name="Save version").click()
+        page.get_by_text("Saved as a new workflow version.").wait_for()
+        run_button = page.get_by_role("button", name="▶ Run saved version")
+        assert run_button.is_enabled(), "An unconfigured app step should be saved without blocking workflow construction."
+        run_button.click()
+        page.get_by_text("1 node needs a connected account before this can run.", exact=True).wait_for()
+        assert execution_requests == 0, "A workflow missing an app connection must not be queued."
+        assert page.url == editor_url, "Run validation must stay in the workflow editor."
+        connect_button = page.get_by_role("button", name="Connect account")
+        connect_button.click()
+        page.get_by_text("Authorization was closed. No account was connected.").wait_for()
+        assert page.url == editor_url and not connection_saves, "Canceling inline authorization must preserve the canvas without saving a connection."
+        connect_button.click()
+        page.get_by_text("App authorization couldn’t finish. Close this window and try connecting again.").wait_for()
+        assert page.url == editor_url and not connection_saves, "A failed inline authorization must not navigate or persist a connection."
+        connect_button.click()
+        page.get_by_text("Slack connected for this step.").wait_for()
+        page.locator(".editor-node").filter(has_text="Send a message").get_by_text("Configured", exact=True).wait_for()
+        assert page.url == editor_url and len(connection_saves) == 1, "Completing Nango authorization should configure the node in place."
+        page.get_by_role("button", name="Save version").click()
+        page.get_by_text("Saved as a new workflow version.").wait_for()
+        assert page.get_by_role("button", name="▶ Run saved version").is_enabled(), "After connecting and saving, the workflow should be runnable."
+        page.get_by_role("button", name="Delete node").click()
         assert apps_group.locator(".catalog-item").filter(has_text="Gmail").count() == 0
         assert apps_group.locator(".catalog-item").filter(has_text="Notion").count() == 0
         assert apps_group.locator(".catalog-item").filter(has_text="Postgres").count() == 0
@@ -539,10 +590,11 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             raise AssertionError(f"Provider action did not load. Builder: {page.locator('.builder-panel').inner_text()}\nAPI calls: {mocked_api_requests}") from error
         provider_action.click()
         page.get_by_role("textbox", name="Slack channel ID").fill("C0123456789")
-        page.get_by_role("textbox", name="Message").fill("Browser-test message")
+        page.get_by_role("textbox", name="Slack message").fill("Browser-test message")
         page.get_by_role("combobox", name="Connected account").wait_for()
-        page.get_by_role("link", name="Connect an account").wait_for()
-        assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "A provider action without an organization connection must not run."
+        page.get_by_role("button", name="Connect another account").wait_for()
+        page.locator(".editor-node").filter(has_text="Send a message").get_by_text("Needs connection", exact=True).wait_for()
+        assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "Unsaved app edits should not be runnable."
         page.get_by_role("button", name="Delete node").click()
         page.get_by_role("tab", name="History").click()
         page.get_by_role("region", name="Graph validation").get_by_text("Ready to run", exact=True).wait_for()
@@ -622,6 +674,10 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_text("Output data").click()
         page.get_by_text('"value": "Sturdy saved output"').wait_for()
 
+        integration_connections.clear()
+        connection_saves.clear()
+        nango_session_requests = 0
+        connect_ui_attempts = 0
         page.get_by_role("link", name="Integrations", exact=True).click()
         try:
             page.get_by_role("heading", name="Integrations").wait_for(timeout=10000)

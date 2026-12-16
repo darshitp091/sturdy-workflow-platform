@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, PointerEvent } from "react";
+import { ConnectUI } from "@nangohq/frontend/dist/connectUI.js";
 
 import { useAuth } from "@/components/auth-provider";
 import { ProviderLogo } from "@/components/provider-logo";
@@ -28,6 +29,8 @@ type ValidationResult = { errors: string[]; isValid: boolean };
 type NodeDrag = { id: string; pointerId: number; clientX: number; clientY: number; x: number; y: number };
 type WorkspaceConnection = { id: string; provider: string; nango_integration_id: string | null; created_at: string };
 type ConnectionsResponse = { connections: WorkspaceConnection[]; can_manage: boolean };
+type ConnectSessionResponse = { token: string; expires_at: string | null };
+type NangoConnectUI = ConnectUI;
 type EditorPanelTab = "build" | "history";
 
 function buildWorkflowCatalog(providers: ProviderCatalogEntry[]): WorkflowNodeCatalogItem[] {
@@ -89,12 +92,25 @@ function nodeAvailability(
   runnableNodeTypes: Set<string>,
   connections: WorkspaceConnection[],
 ): NodeAvailability {
-  if (item.connectorOnly) return "needs_connection";
+  if (item.connectorOnly) {
+    return connections.some((connection) => connection.provider === item.provider && connection.nango_integration_id)
+      ? "live"
+      : "needs_connection";
+  }
   if (!item.provider || !item.type.startsWith("action.")) return item.availability;
   if (!runnableNodeTypes.has(item.type)) return "coming_soon";
   return connections.some((connection) => connection.provider === item.provider && connection.nango_integration_id)
     ? "live"
     : "needs_connection";
+}
+
+function nodeHasConnection(node: WorkflowNode, descriptor: WorkflowNodeCatalogItem | undefined, connections: WorkspaceConnection[]): boolean {
+  if (!descriptor?.provider) return false;
+  const connectionId = node.config.connection_record_id;
+  const integrationId = node.config.integration_id;
+  return connections.some((connection) => connection.id === connectionId
+    && connection.provider === descriptor.provider
+    && (!integrationId || connection.nango_integration_id === integrationId));
 }
 
 function runtimeNodeStatus(step: ExecutionStep | undefined): "idle" | "running" | "succeeded" | "failed" {
@@ -106,7 +122,6 @@ function runtimeNodeStatus(step: ExecutionStep | undefined): "idle" | "running" 
 
 function validateDefinition(
   definition: WorkflowDefinition,
-  workspaceConnections: WorkspaceConnection[],
   runnableNodeTypes: Set<string>,
   supportedTypes: Set<string>,
   providerNodeByType: Map<string, WorkflowNodeCatalogItem>,
@@ -129,10 +144,6 @@ function validateDefinition(
     if (!operation) continue;
     if (!runnableNodeTypes.has(node.type)) {
       errors.push(`${operation.title.split(" · ")[0]} workflow steps aren’t available yet.`);
-    }
-    const connectionId = node.config.connection_record_id;
-    if (!workspaceConnections.some((connection) => connection.id === connectionId && connection.provider === operation.provider)) {
-      errors.push(`Select a connected ${operation.title.split(" · ")[0]} account for ${nodeLabel(node)}.`);
     }
     if (node.type === "action.google_sheets.append_row") {
       if (typeof node.config.spreadsheet_id !== "string" || !node.config.spreadsheet_id.trim()) errors.push("Enter a Google spreadsheet ID.");
@@ -209,10 +220,13 @@ export default function WorkflowEditorPage() {
   const { accessToken } = useAuth();
   const canvasRef = useRef<HTMLDivElement>(null);
   const nodeDrag = useRef<NodeDrag | null>(null);
+  const connectUI = useRef<NangoConnectUI | null>(null);
+  const connectionCompleted = useRef(false);
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
   const [definition, setDefinition] = useState<WorkflowDefinition>(emptyDefinition);
   const [versions, setVersions] = useState<{ id: string; version_number: number; created_at: string }[]>([]);
   const [connections, setConnections] = useState<WorkspaceConnection[]>([]);
+  const [canManageConnections, setCanManageConnections] = useState(false);
   const [providerCatalog, setProviderCatalog] = useState<ProviderCatalogEntry[]>([]);
   const [providerCatalogLoaded, setProviderCatalogLoaded] = useState(false);
   const [providerCatalogError, setProviderCatalogError] = useState("");
@@ -225,7 +239,9 @@ export default function WorkflowEditorPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  const [connectingProvider, setConnectingProvider] = useState("");
   const [adding, setAdding] = useState(false);
+  const [runConnectionWarning, setRunConnectionWarning] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [connectionSourceId, setConnectionSourceId] = useState<string | null>(null);
   const [pendingAddSourceId, setPendingAddSourceId] = useState<string | null>(null);
@@ -240,6 +256,13 @@ export default function WorkflowEditorPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [name, setName] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
+
+  useEffect(() => {
+    return () => {
+      connectUI.current?.close();
+      connectUI.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!accessToken || !params.workflowId) return;
@@ -259,6 +282,7 @@ export default function WorkflowEditorPage() {
       ]).then(([connectionResult, catalogResult]) => {
         if (!active) return;
         setConnections(connectionResult.status === "fulfilled" ? connectionResult.value.connections : []);
+        setCanManageConnections(connectionResult.status === "fulfilled" && connectionResult.value.can_manage);
         const providers = catalogResult.status === "fulfilled" ? catalogResult.value : [];
         setProviderCatalog(providers);
         setProviderCatalogLoaded(catalogResult.status === "fulfilled");
@@ -312,7 +336,12 @@ export default function WorkflowEditorPage() {
   const catalogNodeByType = useMemo(() => new Map(catalogNodes.map((node) => [node.type, node])), [catalogNodes]);
   const providerNodeByType = useMemo(() => new Map(catalogNodes.filter((node) => node.provider && node.type.startsWith("action.")).map((node) => [node.type, node])), [catalogNodes]);
   const supportedNodeTypes = useMemo(() => new Set([...coreNodeTypes, ...runnableNodeTypes]), [runnableNodeTypes]);
-  const validation = useMemo(() => validateDefinition(definition, connections, runnableNodeTypes, supportedNodeTypes, providerNodeByType), [definition, connections, runnableNodeTypes, supportedNodeTypes, providerNodeByType]);
+  const validation = useMemo(() => validateDefinition(definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType), [definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType]);
+  const missingConnectionNodes = useMemo(() => definition.nodes.filter((node) => {
+    const descriptor = providerNodeByType.get(node.type);
+    return Boolean(descriptor && runnableNodeTypes.has(node.type) && !nodeHasConnection(node, descriptor, connections));
+  }), [definition.nodes, providerNodeByType, runnableNodeTypes, connections]);
+  const workflowReady = validation.isValid && missingConnectionNodes.length === 0;
   const nodesById = useMemo(() => new Map(definition.nodes.map((node) => [node.id, node])), [definition.nodes]);
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const visibleCatalog = useMemo(() => catalogNodes.filter((node) =>
@@ -329,9 +358,16 @@ export default function WorkflowEditorPage() {
   const selectedNangoProvider = selectedDescriptor?.provider
     ? providerCatalog.find((provider) => provider.provider === selectedDescriptor.provider)
     : undefined;
-  const selectedAvailability = selectedDescriptor ? nodeAvailability(selectedDescriptor, runnableNodeTypes, connections) : "coming_soon";
-  const selectedProviderConnections = selectedProvider
-    ? connections.filter((connection) => connection.provider === selectedProvider.provider && connection.nango_integration_id)
+  const selectedIntegrationId = String(selectedNode?.config.integration_id ?? selectedNangoProvider?.integrations[0]?.id ?? "");
+  const selectedAvailability = selectedDescriptor && selectedNode
+    ? selectedDescriptor.provider && (selectedDescriptor.connectorOnly || runnableNodeTypes.has(selectedNode.type))
+      ? nodeHasConnection(selectedNode, selectedDescriptor, connections) ? "live" : "needs_connection"
+      : nodeAvailability(selectedDescriptor, runnableNodeTypes, connections)
+    : "coming_soon";
+  const selectedProviderConnections = selectedDescriptor?.provider
+    ? connections.filter((connection) => connection.provider === selectedDescriptor.provider
+      && connection.nango_integration_id
+      && (!selectedIntegrationId || connection.nango_integration_id === selectedIntegrationId))
     : [];
   const runnableProviderNames = [...new Set(catalogNodes.filter((node) => node.type.startsWith("action.") && runnableNodeTypes.has(node.type)).map((node) => node.title.split(" · ")[0]))];
 
@@ -368,8 +404,95 @@ export default function WorkflowEditorPage() {
     }
   }
 
+  async function connectSelectedProvider() {
+    const providerKey = selectedDescriptor?.provider;
+    const integrationId = selectedIntegrationId;
+    const nodeId = selectedNode?.id;
+    if (!accessToken || !workflow || !selectedNode || !providerKey || !selectedNangoProvider?.connectable || !canManageConnections || !integrationId || connectingProvider) return;
+
+    setConnectingProvider(providerKey);
+    setError("");
+    setNotice("");
+    setRunConnectionWarning(false);
+    connectionCompleted.current = false;
+    let activeConnectUI: NangoConnectUI | null = null;
+    try {
+      const session = await apiRequest<ConnectSessionResponse>("/integrations/connect-session", accessToken, {
+        method: "POST",
+        body: JSON.stringify({ workspace_id: workflow.workspace_id, provider: providerKey, integration_id: integrationId }),
+      });
+      if (!session.token) throw new Error("App authorization couldn’t start. Please try again.");
+      activeConnectUI = new ConnectUI({
+        sessionToken: session.token,
+        onEvent: async (event) => {
+          if (event.type === "close") {
+            connectUI.current = null;
+            setConnectingProvider("");
+            if (!connectionCompleted.current) setNotice("Authorization was closed. No account was connected.");
+            return;
+          }
+          if (event.type === "error") {
+            setError("App authorization couldn’t finish. Close this window and try connecting again.");
+            setConnectingProvider("");
+            return;
+          }
+          if (event.type !== "connect") return;
+
+          connectionCompleted.current = true;
+          if (event.payload.providerConfigKey !== integrationId) {
+            setError("The selected app returned an unexpected response. No account was connected.");
+            setConnectingProvider("");
+            activeConnectUI?.close();
+            connectUI.current = null;
+            return;
+          }
+          try {
+            const connection = await apiRequest<WorkspaceConnection>("/integrations/connections", accessToken, {
+              method: "POST",
+              body: JSON.stringify({
+                workspace_id: workflow.workspace_id,
+                provider: providerKey,
+                integration_id: integrationId,
+                connection_id: event.payload.connectionId,
+              }),
+            });
+            setConnections((current) => [connection, ...current.filter((item) => item.id !== connection.id)]);
+            setDefinition((current) => ({
+              ...current,
+              nodes: current.nodes.map((node) => node.id === nodeId
+                ? { ...node, config: { ...node.config, integration_id: integrationId, connection_record_id: connection.id } }
+                : node),
+            }));
+            setRunConnectionWarning(false);
+            setNotice(`${selectedNangoProvider.display_name} connected for this step.`);
+          } catch {
+            setError("The app connection couldn’t be verified and saved. Please try again.");
+          } finally {
+            setConnectingProvider("");
+            activeConnectUI?.close();
+            connectUI.current = null;
+          }
+        },
+      });
+      connectUI.current = activeConnectUI;
+      activeConnectUI.open();
+    } catch {
+      activeConnectUI?.close();
+      connectUI.current = null;
+      setConnectingProvider("");
+      setError("Could not start a secure app connection. Please try again.");
+    }
+  }
+
   async function runWorkflow() {
     if (!accessToken || !workflow || hasUnsavedChanges || !validation.isValid || !workflow.current_version_id) return;
+    if (missingConnectionNodes.length) {
+      setRunConnectionWarning(true);
+      setError("");
+      setNotice("");
+      return;
+    }
+    setRunConnectionWarning(false);
     setRunning(true);
     setError("");
     setNotice("");
@@ -404,14 +527,19 @@ export default function WorkflowEditorPage() {
       : [...definition.nodes].reverse().find((node) => !connectedTargets.has(node.id));
     const x = position?.x ?? (previousNode ? previousNode.position_x + 310 : 140 + definition.nodes.length * 40);
     const y = position?.y ?? (previousNode ? previousNode.position_y : 160 + definition.nodes.length * 72);
+    const descriptor = catalogNodeByType.get(type);
+    const integrationId = descriptor?.provider
+      ? providerCatalog.find((provider) => provider.provider === descriptor.provider)?.integrations[0]?.id ?? ""
+      : "";
     const newNode: WorkflowNode = {
       id: crypto.randomUUID(),
       type,
       config: {
         label: title,
         ...(type === "action.set" ? { value: "" } : {}),
-        ...(type === "action.google_sheets.append_row" ? { connection_record_id: "", spreadsheet_id: "", range: "Sheet1!A1", values: [""] } : {}),
-        ...(type === "action.slack.send_message" ? { connection_record_id: "", channel: "", text: "" } : {}),
+        ...(descriptor?.provider ? { connection_record_id: "", integration_id: integrationId } : {}),
+        ...(type === "action.google_sheets.append_row" ? { spreadsheet_id: "", range: "Sheet1!A1", values: [""] } : {}),
+        ...(type === "action.slack.send_message" ? { channel: "", text: "" } : {}),
       },
       position_x: Math.max(24, Math.min(canvasWidth - nodeWidth - 52, x)),
       position_y: Math.max(24, Math.min(canvasHeight - nodeHeight - 24, y)),
@@ -430,6 +558,7 @@ export default function WorkflowEditorPage() {
     setAdding(false);
     setError("");
     setNotice("");
+    setRunConnectionWarning(false);
   }
 
   function updateSelectedNode(key: string, value: unknown) {
@@ -441,6 +570,7 @@ export default function WorkflowEditorPage() {
         : node),
     }));
     setNotice("");
+    setRunConnectionWarning(false);
   }
 
   function selectNode(nodeId: string) {
@@ -474,6 +604,7 @@ export default function WorkflowEditorPage() {
     }));
     setSelectedNodeId(null);
     setConnectionSourceId(null);
+    setRunConnectionWarning(false);
     setNotice("Node removed. Save a version to keep this change.");
   }
 
@@ -525,18 +656,24 @@ export default function WorkflowEditorPage() {
 
   function startDraggingNode(event: DragEvent<HTMLButtonElement>, node: WorkflowNodeCatalogItem) {
     event.dataTransfer.setData("application/x-sturdy-node", node.type);
+    event.dataTransfer.setData("text/plain", node.type);
     event.dataTransfer.effectAllowed = "copy";
   }
 
   function dropNode(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
-    const type = event.dataTransfer.getData("application/x-sturdy-node");
+    const type = event.dataTransfer.getData("application/x-sturdy-node") || event.dataTransfer.getData("text/plain");
     const option = catalogNodeByType.get(type);
     const plane = canvasRef.current;
     const bounds = plane?.getBoundingClientRect();
     if (option && bounds) {
       addNode(option.type, option.title, { x: event.clientX - bounds.left, y: event.clientY - bounds.top }, pendingAddSourceId);
     }
+  }
+
+  function allowNodeDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
   }
 
   function openInlineAdd(nodeId: string) {
@@ -553,6 +690,9 @@ export default function WorkflowEditorPage() {
   if (!workflow) return <section className="editor-unavailable"><Link className="back-link" href="/workflows">← Workflows</Link><div className="empty-glyph" aria-hidden="true">◇</div><h1>We couldn’t open this workflow</h1><p>{error || "The workflow may have been removed or you may not have access to it."}</p><button className="button button-secondary" type="button" onClick={() => { setError(""); setLoading(true); setLoadAttempt((attempt) => attempt + 1); }}>Try again</button></section>;
 
   const runDisabled = running || saving || hasUnsavedChanges || !validation.isValid || !workflow.current_version_id;
+  const connectionWarning = missingConnectionNodes.length === 1
+    ? "1 node needs a connected account before this can run."
+    : `${missingConnectionNodes.length} nodes need a connected account before this can run.`;
 
   return <div className="editor-page">
     <header className="editor-toolbar">
@@ -560,15 +700,19 @@ export default function WorkflowEditorPage() {
       <div className="editor-title"><input aria-label="Workflow name" value={name} onChange={(event) => setName(event.target.value)} /><span className={`status-pill status-${workflow.status}`}>{workflow.status}</span></div>
       <div className="editor-actions">
         <button className="button button-secondary button-compact" type="button" onClick={() => { setSelectedNodeId(null); setPendingAddSourceId(null); setPanelTab("build"); setAdding(true); }}>＋ Add node</button>
-        <button className="button button-secondary button-compact" type="button" onClick={runWorkflow} disabled={runDisabled} title={hasUnsavedChanges ? "Save your changes before running." : !validation.isValid ? "Fix graph issues before running." : !workflow.current_version_id ? "Save a version before running." : "Run this saved version."}>{running ? "Queueing…" : "▶ Run saved version"}</button>
+        <button className="button button-secondary button-compact" type="button" onClick={runWorkflow} disabled={runDisabled} title={hasUnsavedChanges ? "Save your changes before running." : !validation.isValid ? "Fix graph issues before running." : !workflow.current_version_id ? "Save a version before running." : missingConnectionNodes.length ? connectionWarning : "Run this saved version."}>{running ? "Queueing…" : "▶ Run saved version"}</button>
         <button className="button button-primary button-compact" type="button" onClick={saveWorkflow} disabled={saving || !hasUnsavedChanges}>{saving ? "Saving…" : "Save version"}</button>
       </div>
     </header>
     {(error || notice) && <div className={error ? "inline-alert editor-alert" : "inline-success editor-alert"} role={error ? "alert" : "status"}>{error || notice}{latestExecutionId && <Link href={`/history/${latestExecutionId}`}>View run details <span aria-hidden="true">↗</span></Link>}</div>}
+    {runConnectionWarning && <section className="run-connection-warning" role="status" aria-label="Workflow connection requirements">
+      <div><strong>{connectionWarning}</strong><span>Connect the accounts below, then save a new version before running.</span></div>
+      <div className="run-connection-actions">{missingConnectionNodes.map((node) => <button type="button" key={node.id} onClick={() => { setSelectedNodeId(node.id); setPanelTab("build"); setRunConnectionWarning(false); }}>{`Configure ${nodeLabel(node)}`}</button>)}</div>
+    </section>}
     <div className="editor-layout">
       <section className="canvas-stage" aria-label="Workflow canvas">
         <div className="canvas-toolbar"><div><strong>Workflow canvas</strong><span>Version {workflow.current_version?.version_number ?? versions[0]?.version_number ?? "Draft"}</span></div><button className="canvas-fit-button" type="button" onClick={() => canvasRef.current?.scrollTo({ left: 0, top: 0, behavior: "smooth" })}>Fit canvas</button></div>
-        <div className="editor-canvas" onDragOver={(event) => event.preventDefault()} onDrop={dropNode}>
+        <div className="editor-canvas" onDragEnter={allowNodeDrop} onDragOver={allowNodeDrop} onDrop={dropNode}>
           <div className="canvas-plane" ref={canvasRef}>
             <div className="canvas-grid" aria-hidden="true" />
             <svg className="workflow-connections" viewBox={`0 0 ${canvasWidth} ${canvasHeight}`} aria-hidden="true">
@@ -592,6 +736,8 @@ export default function WorkflowEditorPage() {
               const label = nodeLabel(node);
               const descriptor = catalogNodeByType.get(node.type);
               const runState = runtimeNodeStatus(executionSteps.find((step) => step.node_id === node.id));
+              const isProviderNode = Boolean(descriptor?.provider);
+              const isNodeConfigured = nodeHasConnection(node, descriptor, connections);
               const categoryLabel = descriptor?.category === "Triggers" ? "TRIGGER" : descriptor?.category === "Apps" ? "APP" : descriptor?.category === "AI" ? "AI" : descriptor?.category === "Logic & Control" ? "LOGIC" : "DATA";
               return <article
                 className={`editor-node ${node.type === "trigger.manual" ? "editor-node-trigger" : ""} editor-node-run-${runState} ${selectedNodeId === node.id ? "editor-node-selected" : ""} ${connectionSourceId === node.id ? "editor-node-connection-source" : ""} ${connectionSourceId && connectionSourceId !== node.id ? "editor-node-connect-target" : ""}`}
@@ -606,7 +752,7 @@ export default function WorkflowEditorPage() {
                   {descriptor?.logoUrl
                     ? <ProviderLogo src={descriptor.logoUrl} name={descriptor.title} className={`editor-node-icon ${node.type === "trigger.manual" ? "" : "editor-node-icon-action"}`} />
                     : <span className={`editor-node-icon ${node.type === "trigger.manual" ? "" : "editor-node-icon-action"}`} aria-hidden="true">{descriptor?.icon ?? "◇"}</span>}
-                  <span className="editor-node-copy"><small>{categoryLabel}</small><strong>{label}</strong><span>{node.type}</span></span>
+                  <span className="editor-node-copy"><small>{categoryLabel}</small><strong>{label}</strong><span>{node.type}</span>{isProviderNode && <span className={`editor-node-connection-state ${isNodeConfigured ? "is-configured" : "needs-connection"}`}>{isNodeConfigured ? "Configured" : "Needs connection"}</span>}</span>
                   <span className={`editor-node-state editor-node-state-${runState}`} title={`Execution state: ${runState}`}>{runState === "idle" ? "Idle" : runState === "succeeded" ? "Succeeded" : runState === "failed" ? "Failed" : "Running"}</span>
                 </div>
                 <div className="editor-node-controls">
@@ -628,7 +774,7 @@ export default function WorkflowEditorPage() {
             }) : <div className="canvas-empty"><span className="empty-glyph">◇</span><h2>This workflow has no steps yet</h2><p>Start with a manual trigger, then add an action to shape the result.</p><button className="button button-primary button-compact" type="button" onClick={() => addNode("trigger.manual", "Manual Trigger")}>Add a manual trigger</button></div>}
           </div>
         </div>
-        <div className="canvas-footer"><span>{definition.nodes.length} nodes</span><span>{definition.connections.length} connections</span><span className={`canvas-readiness ${validation.isValid ? "is-ready" : "needs-work"}`}>{validation.isValid ? "Ready to run" : `${validation.errors.length} checks need attention`}</span><span className="sandbox-notice">{runnableProviderNames.length ? `${runnableProviderNames.join(" and ")} steps are available.` : "Only steps marked Live can run."}</span></div>
+        <div className="canvas-footer"><span>{definition.nodes.length} nodes</span><span>{definition.connections.length} connections</span><span className={`canvas-readiness ${workflowReady ? "is-ready" : "needs-work"}`}>{workflowReady ? "Ready to run" : validation.isValid && missingConnectionNodes.length ? "Needs connection" : `${validation.errors.length} checks need attention`}</span><span className="sandbox-notice">{runnableProviderNames.length ? `${runnableProviderNames.join(" and ")} steps are available.` : "Only steps marked Live can run."}</span></div>
       </section>
       <aside className="builder-panel">
         <div className="builder-tabs" role="tablist" aria-label="Workflow sidebar">
@@ -638,9 +784,9 @@ export default function WorkflowEditorPage() {
         {panelTab === "history" ? <div className="history-tab-content">
           <div className="builder-heading"><div><p className="section-label">Saved changes</p><h2>Version history</h2></div><span className="history-version-count">{versions.length}</span></div>
           <div className="history-version-list">{versions.length ? versions.map((version) => <div className="version-row" key={version.id}><strong>Version {version.version_number}</strong><small>{new Date(version.created_at).toLocaleDateString()}</small></div>) : <p className="muted-copy">Your first save creates a version.</p>}</div>
-          <section className={`graph-validation ${validation.isValid ? "graph-valid" : "graph-invalid"}`} aria-label="Graph validation">
-            <div><span className="validation-mark" aria-hidden="true">{validation.isValid ? "✓" : "!"}</span><strong>{validation.isValid ? "Ready to run" : "Check this workflow"}</strong></div>
-            {validation.isValid ? <p>This workflow is ready to run. Save a version before starting it.</p> : <ul>{validation.errors.map((message) => <li key={message}>{message}</li>)}</ul>}
+          <section className={`graph-validation ${workflowReady ? "graph-valid" : "graph-invalid"}`} aria-label="Graph validation">
+            <div><span className="validation-mark" aria-hidden="true">{workflowReady ? "✓" : "!"}</span><strong>{workflowReady ? "Ready to run" : validation.isValid && missingConnectionNodes.length ? "Needs connection" : "Check this workflow"}</strong></div>
+            {validation.isValid && missingConnectionNodes.length ? <p>{connectionWarning} Save a version after connecting accounts.</p> : validation.isValid ? <p>This workflow is ready to run. Save a version before starting it.</p> : <ul>{validation.errors.map((message) => <li key={message}>{message}</li>)}</ul>}
           </section>
           <section className="history-run-status" aria-label="Latest run status">
             <div className="history-run-heading"><div><p className="section-label">Execution</p><strong>Latest run</strong></div><span className={`status-pill status-${executionStatus ?? "idle"}`}>{executionStatus ?? "Not run yet"}</span></div>
@@ -667,12 +813,25 @@ export default function WorkflowEditorPage() {
             </select></label>
             {selectedNode.config.provider && <label className="node-field">Model ID<input aria-label="Model ID" value={String(selectedNode.config.model ?? "")} onChange={(event) => updateSelectedNode("model", event.target.value)} placeholder="Enter a model ID for this provider" /></label>}
           </>}
-          {selectedProvider && <>
-            <label className="node-field">Connected account<select aria-label="Connected account" value={String(selectedNode.config.connection_record_id ?? "")} onChange={(event) => updateSelectedNode("connection_record_id", event.target.value)}>
+          {selectedDescriptor?.provider && <section className={`node-app-connect-note ${nodeHasConnection(selectedNode, selectedDescriptor, connections) ? "is-configured" : "needs-connection"}`} aria-label="App connection">
+            <div className="node-app-connect-heading"><strong>{nodeHasConnection(selectedNode, selectedDescriptor, connections) ? "Configured" : "Needs connection"}</strong><span>{selectedNangoProvider?.display_name ?? selectedDescriptor.title}</span></div>
+            <p>A secure authorization window opens, then you’ll return to this canvas.</p>
+            {Boolean(selectedNangoProvider?.integrations.length && selectedNangoProvider.integrations.length > 1) && <label className="node-field">App setup<select aria-label="App setup" value={selectedIntegrationId} onChange={(event) => updateSelectedNode("integration_id", event.target.value)}>
+              {selectedNangoProvider?.integrations.map((integration) => <option key={integration.id} value={integration.id}>{integration.display_name}</option>)}
+            </select></label>}
+            {selectedProviderConnections.length > 0 && <label className="node-field">Connected account<select aria-label="Connected account" value={String(selectedNode.config.connection_record_id ?? "")} onChange={(event) => updateSelectedNode("connection_record_id", event.target.value)}>
               <option value="">Select a connected account</option>
               {selectedProviderConnections.map((connection) => <option value={connection.id} key={connection.id}>Connected {new Date(connection.created_at).toLocaleDateString()}</option>)}
-            </select></label>
-            {!selectedProviderConnections.length && <p className="node-connection-help">No {selectedProvider.title.split(" · ")[0]} account is connected. <Link href="/integrations">Connect an account</Link>.</p>}
+            </select></label>}
+            {!selectedProviderConnections.length && <p className="node-connection-help">No {selectedNangoProvider?.display_name ?? selectedDescriptor.title} account is connected to this workspace yet.</p>}
+            {selectedNangoProvider?.connectable && selectedIntegrationId && <button className="button button-secondary button-compact node-connect-action" type="button" onClick={connectSelectedProvider} disabled={!canManageConnections || connectingProvider === selectedDescriptor.provider}>
+              {connectingProvider === selectedDescriptor.provider ? "Opening secure sign-in…" : selectedProviderConnections.length ? "Connect another account" : "Connect account"}
+            </button>}
+            {!selectedNangoProvider?.connectable && <p className="node-connection-help">This app isn’t available to connect yet.</p>}
+            {!canManageConnections && <p className="node-connection-help">Ask a workspace owner or admin to connect accounts.</p>}
+            <Link className="node-manage-integrations" href={`/integrations?provider=${encodeURIComponent(selectedDescriptor.provider)}`}>Manage app connections</Link>
+          </section>}
+          {selectedProvider && <>
             {selectedNode.type === "action.google_sheets.append_row" && <>
               <label className="node-field">Spreadsheet ID<input aria-label="Spreadsheet ID" value={String(selectedNode.config.spreadsheet_id ?? "")} onChange={(event) => updateSelectedNode("spreadsheet_id", event.target.value)} placeholder="Spreadsheet ID from its URL" /></label>
               <label className="node-field">Cell range<input aria-label="Cell range" value={String(selectedNode.config.range ?? "")} onChange={(event) => updateSelectedNode("range", event.target.value)} placeholder="Sheet1!A1" /></label>
@@ -683,7 +842,6 @@ export default function WorkflowEditorPage() {
               <label className="node-field">Message<textarea aria-label="Slack message" value={String(selectedNode.config.text ?? "")} onChange={(event) => updateSelectedNode("text", event.target.value)} placeholder="Message to post" rows={4} /></label>
             </>}
           </>}
-          {selectedDescriptor?.provider && !selectedProvider && <div className="node-app-connect-note"><p>{selectedNangoProvider?.connectable ? "This app can be connected from Integrations. Some apps may not have workflow steps yet." : selectedNangoProvider ? "This app isn’t ready to connect yet." : providerCatalogLoaded ? "This app isn’t available to connect yet." : "We couldn’t check whether this app can be connected. Try again in Integrations."}</p><Link href={`/integrations?provider=${encodeURIComponent(selectedDescriptor.provider)}`}>Open Integrations <span aria-hidden="true">↗</span></Link></div>}
           {selectedAvailability === "coming_soon" && <div className="node-not-ready-note"><strong>Not available to use yet</strong><p>This step can be added to a draft, but it can’t run in a workflow yet.</p></div>}
           <div className="node-inspector-actions">
             <button className="button button-secondary button-compact" type="button" onClick={() => { setConnectionSourceId(selectedNode.id); setNotice(""); }}>Connect from this node</button>
@@ -716,21 +874,17 @@ export default function WorkflowEditorPage() {
                 <summary><span className="node-category-mark" aria-hidden="true">{categoryIcon[category]}</span><strong>{category}</strong><span className="node-category-count">{categoryNodes.length}</span></summary>
                 {categoryOpen && <div className="node-category-items">{categoryNodes.map((node) => {
                   const availability = nodeAvailability(node, runnableNodeTypes, connections);
-                  const canAdd = !node.connectorOnly && !(node.type === "trigger.manual" && trigger?.type === "trigger.manual");
+                  const canAdd = !(node.type === "trigger.manual" && trigger?.type === "trigger.manual");
                   const cardContent = <>
                     {node.logoUrl
                       ? <ProviderLogo src={node.logoUrl} name={node.title} className="catalog-icon" />
                       : <span className="catalog-icon" aria-hidden="true">{node.icon}</span>}
                     <span className="catalog-copy"><strong>{node.title}</strong><small>{node.description}</small>
-                      {node.connectorOnly
-                        ? <span className="catalog-availability availability-needs_connection">Open Integrations to connect</span>
-                        : <span className={`catalog-availability availability-${availability}`}>{availabilityLabel[availability]}</span>}
+                      <span className={`catalog-availability availability-${availability}`}>{availabilityLabel[availability]}</span>
                     </span>
-                    <span className={`catalog-add ${canAdd ? "" : "catalog-add-disabled"}`} aria-hidden="true">{node.connectorOnly ? "↗" : canAdd ? "＋" : "✓"}</span>
+                    <span className={`catalog-add ${canAdd ? "" : "catalog-add-disabled"}`} aria-hidden="true">{canAdd ? "＋" : "✓"}</span>
                   </>;
-                  return node.connectorOnly
-                    ? <Link className={`catalog-item catalog-item-${availability} catalog-connector-item`} href={`/integrations?provider=${encodeURIComponent(node.provider ?? "")}`} key={node.type} aria-label={`Open Integrations for ${node.title}`}>{cardContent}</Link>
-                    : <button className={`catalog-item catalog-item-${availability}`} type="button" draggable={canAdd} disabled={!canAdd} onDragStart={(event) => startDraggingNode(event, node)} key={node.type} onClick={() => addNode(node.type, node.title, undefined, pendingAddSourceId)} aria-label={`${node.title}, ${availabilityLabel[availability]}${canAdd ? ", add node" : ", already added"}`}>{cardContent}</button>;
+                  return <button className={`catalog-item catalog-item-${availability}`} type="button" draggable={canAdd} disabled={!canAdd} onDragStart={(event) => startDraggingNode(event, node)} key={node.type} onClick={() => addNode(node.type, node.title, undefined, pendingAddSourceId)} aria-label={`${node.title}, ${availabilityLabel[availability]}${canAdd ? ", add node" : ", already added"}`}>{cardContent}</button>;
                 })}</div>}
               </details>;
             })}
