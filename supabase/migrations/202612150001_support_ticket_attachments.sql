@@ -19,6 +19,7 @@ create index support_ticket_attachments_ticket_created_idx
     on public.support_ticket_attachments(organization_id, ticket_id, created_at);
 
 alter table public.support_ticket_attachments enable row level security;
+revoke all on public.support_ticket_attachments from public, anon, authenticated;
 grant select on public.support_ticket_attachments to authenticated;
 grant all on public.support_ticket_attachments to service_role;
 

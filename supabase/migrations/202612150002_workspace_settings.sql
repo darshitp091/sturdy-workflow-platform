@@ -16,8 +16,8 @@ create unique index organization_invitations_pending_email_idx
     where accepted_at is null;
 
 alter table public.organization_invitations enable row level security;
+revoke all on public.organization_invitations from public, anon, authenticated;
 grant select on public.organization_invitations to authenticated;
-revoke update on public.organization_invitations from authenticated;
 grant update (accepted_at) on public.organization_invitations to authenticated;
 grant all on public.organization_invitations to service_role;
 
@@ -33,8 +33,6 @@ create policy organization_invitations_update_admin_or_invitee on public.organiz
     );
 create policy organization_invitations_delete_admin on public.organization_invitations
     for delete to authenticated using (public.has_org_role(organization_id, array['owner', 'admin']));
-revoke insert, delete on public.organization_invitations from authenticated;
-
 create table public.organization_notification_preferences (
     organization_id uuid not null references public.organizations(id) on delete cascade,
     user_id uuid not null references auth.users(id) on delete cascade,
@@ -45,6 +43,7 @@ create table public.organization_notification_preferences (
 );
 
 alter table public.organization_notification_preferences enable row level security;
+revoke all on public.organization_notification_preferences from public, anon, authenticated;
 grant select, insert, update on public.organization_notification_preferences to authenticated;
 grant all on public.organization_notification_preferences to service_role;
 

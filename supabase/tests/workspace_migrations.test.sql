@@ -2,7 +2,7 @@ create extension if not exists pgtap with schema extensions;
 
 begin;
 
-select plan(38);
+select plan(43);
 
 select has_table('public', 'support_ticket_attachments', 'support attachment metadata table exists');
 select has_table('public', 'organization_invitations', 'organization invitations table exists');
@@ -24,6 +24,11 @@ select ok(not has_table_privilege('authenticated', 'public.api_keys', 'INSERT'),
 select ok(not has_table_privilege('authenticated', 'public.api_keys', 'UPDATE'), 'authenticated users cannot directly update API keys');
 select ok(not has_table_privilege('authenticated', 'public.api_keys', 'DELETE'), 'authenticated users cannot directly delete API keys');
 select ok(not has_table_privilege('authenticated', 'public.support_ticket_attachments', 'INSERT'), 'attachment metadata writes remain server controlled');
+select ok(not has_table_privilege('authenticated', 'public.organization_invitations', 'INSERT'), 'authenticated users cannot create invitations directly');
+select ok(not has_table_privilege('authenticated', 'public.organization_invitations', 'UPDATE'), 'authenticated users cannot update invitation fields directly');
+select ok(has_column_privilege('authenticated', 'public.organization_invitations', 'accepted_at', 'UPDATE'), 'invitees retain only the acceptance-column update privilege');
+select ok(not has_table_privilege('authenticated', 'public.organization_invitations', 'DELETE'), 'authenticated users cannot delete invitations directly');
+select ok(not has_table_privilege('authenticated', 'public.organization_notification_preferences', 'DELETE'), 'users cannot delete notification preferences directly');
 
 insert into auth.users (id, email)
 values
