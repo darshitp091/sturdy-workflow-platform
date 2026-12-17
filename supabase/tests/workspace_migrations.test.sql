@@ -2,7 +2,7 @@ create extension if not exists pgtap with schema extensions;
 
 begin;
 
-select plan(54);
+select plan(61);
 
 select has_table('public', 'support_ticket_attachments', 'support attachment metadata table exists');
 select has_table('public', 'organization_invitations', 'organization invitations table exists');
@@ -33,6 +33,10 @@ select has_function('public', 'delete_workflow', array['uuid'], 'workflow deleti
 select is((select prosecdef from pg_proc where oid = 'public.delete_workflow(uuid)'::regprocedure), true, 'workflow deletion RPC runs with its protected owner context');
 select ok(has_function_privilege('authenticated', 'public.delete_workflow(uuid)', 'EXECUTE'), 'authenticated users can request workflow deletion through the RPC');
 select ok(not has_function_privilege('anon', 'public.delete_workflow(uuid)', 'EXECUTE'), 'anonymous users cannot request workflow deletion');
+select has_function('public', 'get_dashboard_execution_metrics', array['uuid', 'timestamp with time zone', 'timestamp with time zone'], 'dashboard run metrics use a period aggregation RPC');
+select is((select prosecdef from pg_proc where oid = 'public.get_dashboard_execution_metrics(uuid,timestamp with time zone,timestamp with time zone)'::regprocedure), false, 'dashboard metrics run as the authenticated caller so RLS stays in force');
+select ok(has_function_privilege('authenticated', 'public.get_dashboard_execution_metrics(uuid,timestamp with time zone,timestamp with time zone)', 'EXECUTE'), 'authenticated users can read their dashboard metrics');
+select ok(not has_function_privilege('anon', 'public.get_dashboard_execution_metrics(uuid,timestamp with time zone,timestamp with time zone)', 'EXECUTE'), 'anonymous users cannot read dashboard metrics');
 
 insert into auth.users (id, email)
 values
@@ -87,6 +91,8 @@ values ('00000000-0000-0000-0000-000000000103', 'invitee-workspace-test@example.
 
 set local role authenticated;
 set local "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000101';
+select is((select current_runs::integer from public.get_dashboard_execution_metrics('00000000-0000-0000-0000-000000000201', now() - interval '7 days', now() - interval '14 days')), 1, 'dashboard metrics count all current-period runs');
+select is((select current_failed::integer from public.get_dashboard_execution_metrics('00000000-0000-0000-0000-000000000201', now() - interval '7 days', now() - interval '14 days')), 1, 'dashboard metrics count current-period outcomes');
 select is((select count(*)::integer from public.api_keys where id = '00000000-0000-0000-0000-000000000205'), 1, 'organization owner can see their API key metadata');
 select is((select count(*)::integer from public.organization_invitations where id = '00000000-0000-0000-0000-000000000206'), 1, 'organization owner can see their invitations');
 select is((select count(*)::integer from public.organization_notification_preferences where organization_id = '00000000-0000-0000-0000-000000000201'), 1, 'user can see their own notification preferences');
@@ -94,6 +100,7 @@ select is((select count(*)::integer from public.support_ticket_attachments where
 select is((select count(*)::integer from public.support_tickets where id = '00000000-0000-0000-0000-000000000203'), 1, 'organization member can see their support ticket');
 
 set local "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000102';
+select is((select current_runs::integer from public.get_dashboard_execution_metrics('00000000-0000-0000-0000-000000000201', now() - interval '7 days', now() - interval '14 days')), 0, 'dashboard metrics do not reveal another organization run counts');
 select is((select count(*)::integer from public.api_keys where id = '00000000-0000-0000-0000-000000000205'), 0, 'unrelated organization cannot see API key metadata');
 select is((select count(*)::integer from public.organization_invitations where id = '00000000-0000-0000-0000-000000000206'), 0, 'unrelated organization cannot see invitations');
 select is((select count(*)::integer from public.organization_notification_preferences where organization_id = '00000000-0000-0000-0000-000000000201'), 0, 'user cannot see another organization preference');
@@ -113,8 +120,8 @@ select ok((select accepted_at is not null from public.organization_invitations w
 set local "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000102';
 select throws_ok(
     $$select public.delete_workflow('00000000-0000-0000-0000-000000000207'::uuid)$$,
-    '42501',
-    'Workflow not found or access denied.',
+    'PT404',
+    'Workflow not found.',
     'unrelated user cannot delete another organization workflow'
 );
 

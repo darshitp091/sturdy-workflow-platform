@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -107,6 +108,37 @@ def test_delete_workflow_uses_guarded_atomic_rpc(monkeypatch: pytest.MonkeyPatch
         "access_token": "workspace-token",
         "method": "POST",
         "payload": {"p_workflow_id": str(workflow_id)},
+    }]
+
+
+def test_dashboard_execution_metrics_uses_organization_scoped_period_rpc(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> list[dict[str, int]]:
+        calls.append({"path": path, "access_token": access_token, **kwargs})
+        return [{"current_runs": 3, "previous_runs": 2, "current_succeeded": 2, "current_failed": 1, "previous_succeeded": 1, "previous_failed": 1}]
+
+    monkeypatch.setattr(api_router, "supabase_request", fake_supabase_request)
+    organization_id = uuid4()
+    current_start = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    previous_start = datetime(2026, 12, 3, tzinfo=timezone.utc)
+    metrics = asyncio.run(api_router.get_dashboard_execution_metrics(
+        organization_id,
+        current_start,
+        previous_start,
+        SimpleNamespace(access_token="workspace-token"),
+    ))
+
+    assert metrics["current_runs"] == 3
+    assert calls == [{
+        "path": "rest/v1/rpc/get_dashboard_execution_metrics",
+        "access_token": "workspace-token",
+        "method": "POST",
+        "payload": {
+            "p_organization_id": str(organization_id),
+            "p_current_start": current_start.isoformat(),
+            "p_previous_start": previous_start.isoformat(),
+        },
     }]
 
 

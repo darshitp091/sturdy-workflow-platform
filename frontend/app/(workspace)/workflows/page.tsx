@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { WorkflowRowMenu } from "@/components/workflow-row-menu";
 import { apiRequest, formatDate, type Workflow, type Workspace } from "@/lib/api";
 
 export default function WorkflowsPage() {
@@ -109,7 +110,7 @@ export default function WorkflowsPage() {
   [workflows, workflowQuery, workflowSort, workflowStatus]);
 
   return <div className="page-stack">
-    <section className="page-heading-row workflows-heading"><div><p className="section-label">Build and maintain</p><h1>Workflows</h1><p>One place for every automation your team depends on.</p></div><div className="workflows-heading-actions"><button className="button button-secondary" type="button" onClick={() => void createWorkflow()} disabled={creating || !workspaces.length}>{creating ? "Creating…" : "+ New workflow"}</button><Link className="button button-primary" href="/workflows/new/ai">✳ Build with AI</Link></div></section>
+    <section className="page-heading-row workflows-heading"><div><p className="section-label">Build and maintain</p><h1 tabIndex={-1} data-dialog-focus-fallback>Workflows</h1><p>One place for every automation your team depends on.</p></div><div className="workflows-heading-actions"><button className="button button-secondary" type="button" onClick={() => void createWorkflow()} disabled={creating || !workspaces.length}>{creating ? "Creating…" : "+ New workflow"}</button><Link className="button button-primary" href="/workflows/new/ai">✳ Build with AI</Link></div></section>
     {error && <div className="inline-alert" role="alert">{error}</div>}
     {notice && <div className="inline-success" role="status">{notice}</div>}
     <section className="panel-section workflow-list-section">
@@ -121,7 +122,7 @@ export default function WorkflowsPage() {
         <span className="filter-count">{visibleWorkflows.length} workflows</span>
       </div>
       {loading ? <div className="loading-line">Loading workflows…</div> : visibleWorkflows.length ? <div className="workflow-table-wrap"><table className="data-table"><thead><tr><th>Name</th><th>Status</th><th>Version</th><th>Last updated</th><th /></tr></thead><tbody>
-        {visibleWorkflows.map((workflow) => <tr key={workflow.id}><td><Link className="table-primary-link" href={`/workflows/${workflow.id}`}>{workflow.name}</Link></td><td><span className={`status-pill status-${workflow.status}`}>{workflow.status}</span></td><td>{workflow.current_version_id ? "Saved" : "Draft"}</td><td>{formatDate(workflow.updated_at)}</td><td className="workflow-row-actions"><Link className="workflow-table-action" href={`/workflows/${workflow.id}`}>Open</Link>{canDeleteWorkflows && <details className="workflow-row-menu"><summary aria-label={`More actions for ${workflow.name}`}>⋯</summary><div role="menu"><button type="button" role="menuitem" onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); setDeleteTarget(workflow); }}>Delete workflow</button></div></details>}</td></tr>)}
+        {visibleWorkflows.map((workflow) => <tr key={workflow.id}><td><Link className="table-primary-link" href={`/workflows/${workflow.id}`}>{workflow.name}</Link></td><td><span className={`status-pill status-${workflow.status}`}>{workflow.status}</span></td><td>{workflow.current_version_id ? "Saved" : "Draft"}</td><td>{formatDate(workflow.updated_at)}</td><td className="workflow-row-actions"><Link className="workflow-table-action" href={`/workflows/${workflow.id}`}>Open</Link>{canDeleteWorkflows && <WorkflowRowMenu workflowName={workflow.name} onDelete={() => setDeleteTarget(workflow)} />}</td></tr>)}
       </tbody></table></div> : workflows.length ? <div className="empty-panel"><h3>No workflows match these filters</h3><p>Try a different name or status.</p></div> : !loading && <div className="empty-panel"><div className="empty-glyph">◇</div><h3>No workflows yet</h3><p>Create a workflow to start automating a process.</p><button className="button button-secondary" type="button" onClick={() => void createWorkflow()} disabled={creating}>{creating ? "Creating…" : "+ New workflow"}</button></div>}
     </section>
     <Link className="workflows-ai-entry" href="/workflows/new/ai"><span className="workflows-ai-entry-icon" aria-hidden="true">✳</span><span><strong>Build a workflow with AI</strong><small>Describe the outcome and review an editable draft in the canvas.</small></span><span className="workflows-ai-entry-cta">Open AI builder <span aria-hidden="true">↗</span></span></Link>

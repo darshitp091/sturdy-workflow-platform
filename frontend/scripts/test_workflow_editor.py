@@ -191,6 +191,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         elif path == "/workflows" and request.method == "GET":
             fulfill(route, [] if workflow_deleted else [workflow_payload()])
         elif path == "/workflows" and request.method == "POST":
+            created_definition = request.post_data_json["definition"]
             ai_workflow = {
                 "id": "ai-draft-workflow",
                 "workspace_id": INTEGRATIONS_WORKSPACE_ID,
@@ -200,7 +201,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "current_version_id": "ai-version-1",
                 "created_at": CREATED_AT,
                 "updated_at": CREATED_AT,
-                "current_version": {"id": "ai-version-1", "version_number": 1, "definition": {"nodes": [], "connections": []}},
+                "current_version": {"id": "ai-version-1", "version_number": 1, "definition": created_definition},
             }
             fulfill(route, ai_workflow, status=201)
         elif path == f"/workflows/{WORKFLOW_ID}" and request.method == "DELETE":
@@ -286,6 +287,8 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             })
         elif path == "/ai/status" and request.method == "GET":
             fulfill(route, {"available": ai_available, "operations": [{"type": "trigger.manual", "title": "Manual Trigger"}, {"type": "action.set", "title": "Edit Fields"}], "disclosure_required": True})
+        elif path == "/dashboard/execution-metrics" and request.method == "GET":
+            fulfill(route, {"current_runs": 3, "previous_runs": 2, "current_succeeded": 2, "current_failed": 1, "previous_succeeded": 1, "previous_failed": 1})
         elif path == "/ai/workflow-drafts" and request.method == "POST":
             ai_draft_requests += 1
             fulfill(route, {"message": "Review the suggested workflow before saving.", "drafts": [{
@@ -614,6 +617,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_role("button", name="Save version").click()
         page.get_by_text("Saved as a new workflow version.").wait_for()
         assert page.get_by_role("button", name="▶ Run saved version").is_enabled(), "After connecting and saving, the workflow should be runnable."
+        assert all("integration_id" not in node["config"] for node in stored_definition["nodes"] if node["type"] == "action.slack.send_message"), "Nango integration IDs must stay out of workflow node config."
         page.get_by_role("button", name="Delete node").click()
         assert apps_group.locator(".catalog-item").filter(has_text="Gmail").count() == 0
         assert apps_group.locator(".catalog-item").filter(has_text="Notion").count() == 0
@@ -779,9 +783,17 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_role("heading", name="Workspace activity").wait_for()
         assert page.get_by_text("Workflow created", exact=True).count() >= 1
         assert page.get_by_text("Run succeeded", exact=True).count() >= 1
+        page.get_by_text("67%", exact=True).wait_for()
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Overview must not overflow on mobile."
         page.set_viewport_size({"width": 1440, "height": 1000})
+        page.get_by_role("button", name="Use this template").first.click()
+        page.get_by_role("textbox", name="Workflow name").wait_for()
+        assert page.get_by_role("textbox", name="Workflow name").input_value() == "Lead details to a sheet"
+        assert page.locator(".editor-node").count() == 3, "Using a starter template should create its real editable graph."
+
+        page.goto(f"{base_url.rstrip('/')}/dashboard", wait_until="domcontentloaded", timeout=60000)
+        page.get_by_role("heading", name="Your automations, at a glance.").wait_for()
         page.get_by_role("link", name=re.compile("Build with AI")).click()
         page.get_by_role("heading", name="What should your workflow take care of?").wait_for()
         page.get_by_role("textbox", name="Describe the workflow you want to build").fill("Prepare a clean lead handoff")
@@ -812,12 +824,12 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             scripts = page.locator("script[src]").evaluate_all("scripts => scripts.map(script => script.src)")
             raise AssertionError(f"Settings did not render at {page.url}: {page.locator('body').inner_text()}\nScripts: {scripts}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nConsole errors: {console_errors}\nFailed requests: {failed_requests}\nFailed responses: {failed_responses}") from error
         page.goto(f"{base_url.rstrip('/')}/settings#security", wait_until="domcontentloaded", timeout=60000)
-        page.get_by_role("button", name="Security").wait_for()
-        assert page.get_by_role("button", name="Security").get_attribute("aria-current") == "page", "Settings deep links should select their requested section."
+        page.get_by_role("tab", name="Security").wait_for()
+        assert page.get_by_role("tab", name="Security").get_attribute("aria-selected") == "true", "Settings deep links should select their requested section."
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Settings must not overflow on mobile."
         page.set_viewport_size({"width": 1440, "height": 1000})
-        page.get_by_role("button", name="Billing").click()
+        page.get_by_role("tab", name="Billing").click()
         billing_grid = page.locator(".billing-status-grid")
         try:
             billing_grid.wait_for(timeout=10000)
@@ -830,7 +842,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         assert not page.get_by_role("button", name="Try Pro in sandbox").is_enabled()
         page.get_by_text("No live checkout or customer charges are enabled.", exact=True).wait_for()
 
-        page.get_by_role("button", name="Team").click()
+        page.get_by_role("tab", name="Team").click()
         invite_form = page.locator(".settings-invite-form")
         invite_form.locator("input[type=email]").fill("teammate@example.com")
         invite_form.get_by_role("button", name="Invite member").click()
@@ -839,7 +851,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.locator(".settings-member-list[aria-label='Pending invitations']").get_by_role("button", name="Revoke").click()
         page.get_by_text("Invitation revoked.").wait_for()
 
-        page.get_by_role("button", name="API Keys").click()
+        page.get_by_role("tab", name="API Keys").click()
         api_key_form = page.locator(".settings-inline-form").filter(has=page.get_by_label("Key name"))
         api_key_form.get_by_label("Key name").fill("Browser test key")
         api_key_form.get_by_role("button", name="Generate new key").click()
@@ -847,7 +859,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_role("button", name="Hide key").click()
         page.locator(".settings-member-list[aria-label='API keys']").get_by_role("button", name="Revoke").click()
         page.get_by_text("API key revoked.").wait_for()
-        page.get_by_role("button", name="Notifications").click()
+        page.get_by_role("tab", name="Notifications").click()
         page.get_by_role("checkbox", name="Workflow failures").uncheck()
         page.get_by_role("button", name="Save preferences").click()
         page.get_by_text("Notification preferences saved.", exact=False).wait_for()
@@ -931,18 +943,13 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.goto(f"{base_url.rstrip('/')}/workflows", wait_until="commit", timeout=60000)
         page.get_by_role("heading", name="Workflows", exact=True).wait_for()
         workflow_row = page.locator(".data-table tbody tr").filter(has_text="Canvas test workflow")
-        try:
-            workflow_row.locator(".workflow-row-menu").wait_for(timeout=10000)
-        except PlaywrightTimeoutError as error:
-            raise AssertionError(f"Owner workflow actions did not appear. Row: {workflow_row.inner_text() if workflow_row.count() else 'missing'}\nAPI calls: {mocked_api_requests}") from error
-        workflow_row.locator(".workflow-row-menu summary").click()
-        workflow_row.get_by_role("menuitem", name="Delete workflow").click()
+        workflow_row.get_by_role("button", name="More actions for Canvas test workflow").click()
+        page.get_by_role("menuitem", name="Delete workflow").click()
         delete_dialog = page.get_by_role("dialog", name="Delete workflow")
         delete_dialog.get_by_role("button", name="Cancel").click()
         assert not workflow_delete_requests, "Canceling workflow deletion must leave it untouched."
 
-        workflow_row.locator(".workflow-row-menu summary").click()
-        workflow_row.get_by_role("menuitem", name="Delete workflow").click()
+        page.get_by_role("menuitem", name="Delete workflow").click()
         delete_dialog = page.get_by_role("dialog", name="Delete workflow")
         delete_dialog.get_by_role("button", name="Delete workflow").click()
         page.get_by_text("No workflows yet", exact=True).wait_for()

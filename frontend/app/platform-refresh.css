@@ -624,6 +624,9 @@ body {
 .app-frame-editor .ai-progress-complete .ai-canvas-progress-mark { background: #dcefe0; color: #24744a; }
 .app-frame-editor .ai-progress-error { border-color: #eadfc9; background: #fff8e9; color: #79500d; }
 .app-frame-editor .ai-progress-error .ai-canvas-progress-mark { background: #fff0cc; color: #79500d; }
+.app-frame-editor .editor-layout.is-ai-building .canvas-stage,
+.app-frame-editor .editor-layout.is-ai-building .builder-panel { pointer-events: none; opacity: .76; }
+.app-frame-editor .editor-layout.is-ai-building .builder-panel { filter: grayscale(.18); }
 .app-frame-editor .editor-node-state { flex: 0 0 auto; padding: 3px 5px; border: 1px solid #e1e6ee; border-radius: 999px; background: #f4f6f9; color: #697991; font-size: 7px; font-weight: 700; text-transform: capitalize; }
 .app-frame-editor .editor-node-state-succeeded { border-color: #c4e0ca; background: #eff8f0; color: #28774d; }
 .app-frame-editor .editor-node-state-running { border-color: #c9d7f7; background: #edf2ff; color: #3156c6; animation: node-running-pulse 1.3s ease-in-out infinite; }

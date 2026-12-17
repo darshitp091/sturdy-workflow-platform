@@ -14,12 +14,8 @@ begin
     where id = p_workflow_id
     for update;
 
-    if target_organization_id is null then
-        raise exception 'Workflow not found.' using errcode = 'P0002';
-    end if;
-
-    if not public.has_org_role(target_organization_id, array['owner', 'admin']) then
-        raise exception 'Workflow not found or access denied.' using errcode = '42501';
+    if target_organization_id is null or not public.has_org_role(target_organization_id, array['owner', 'admin']) then
+        raise exception 'Workflow not found.' using errcode = 'PT404';
     end if;
 
     delete from public.executions

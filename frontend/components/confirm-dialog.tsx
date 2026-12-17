@@ -19,9 +19,19 @@ export function ConfirmDialog({ title, description, confirmLabel, busyLabel, bus
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
+    const activeElement = document.activeElement as HTMLElement | null;
+    const menuSummary = activeElement?.closest("details")?.querySelector("summary") as HTMLElement | null;
+    const returnFocusTarget = menuSummary ?? activeElement;
     dialog.showModal();
     cancelRef.current?.focus();
-    return () => dialog.close();
+    return () => {
+      if (dialog.open) dialog.close();
+      window.requestAnimationFrame(() => {
+        const fallback = document.querySelector<HTMLElement>("[data-dialog-focus-fallback]");
+        const target = returnFocusTarget?.isConnected ? returnFocusTarget : fallback;
+        target?.focus();
+      });
+    };
   }, []);
 
   return <dialog
