@@ -119,6 +119,16 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             },
         }
 
+    def secondary_workflow_payload() -> dict[str, object]:
+        workflow = workflow_payload()
+        workflow.update({
+            "id": "other-organization-workflow",
+            "workspace_id": "other-workspace",
+            "organization_id": "organization-other",
+            "name": "Member organization workflow",
+        })
+        return workflow
+
     def fulfill(route: object, data: object, status: int = 200) -> None:
         route.fulfill(  # type: ignore[attr-defined]
             status=status,
@@ -162,6 +172,8 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             fulfill(route, {"id": "organization-test", "name": request.post_data_json["name"], "plan": "trial", "trial_ends_at": "2026-12-20T00:00:00Z"})
         elif path == "/organizations/organization-test/members" and request.method == "GET":
             fulfill(route, {"members": [{"user_id": "user-test", "email": "canvas-test@example.com", "role": "owner", "created_at": CREATED_AT}], "invitations": pending_invitations.copy(), "role": "owner"})
+        elif path == "/organizations/organization-other/members" and request.method == "GET":
+            fulfill(route, {"members": [{"user_id": "other-user", "email": "member@example.com", "role": "member", "created_at": CREATED_AT}], "invitations": [], "role": "member"})
         elif path == "/organizations/organization-test/invitations" and request.method == "POST":
             payload = request.post_data_json
             invitation = {"id": f"invite-{len(pending_invitations) + 1}", "email": payload["email"], "role": payload["role"], "created_at": CREATED_AT, "expires_at": "2026-12-22T00:00:00Z"}
@@ -187,9 +199,12 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             api_key_records[:] = [key for key in api_key_records if key["id"] != key_id]
             route.fulfill(status=204, headers={"Access-Control-Allow-Origin": "*"})  # type: ignore[attr-defined]
         elif path == "/workspaces" and request.method == "GET":
-            fulfill(route, [{"id": INTEGRATIONS_WORKSPACE_ID, "organization_id": "organization-test", "name": "Test workspace"}])
+            fulfill(route, [
+                {"id": INTEGRATIONS_WORKSPACE_ID, "organization_id": "organization-test", "name": "Test workspace"},
+                {"id": "other-workspace", "organization_id": "organization-other", "name": "Member workspace"},
+            ])
         elif path == "/workflows" and request.method == "GET":
-            fulfill(route, [] if workflow_deleted else [workflow_payload()])
+            fulfill(route, [] if workflow_deleted else [workflow_payload(), secondary_workflow_payload()])
         elif path == "/workflows" and request.method == "POST":
             created_definition = request.post_data_json["definition"]
             ai_workflow = {
@@ -718,7 +733,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         assert "editor-node-run-succeeded" in (page.locator(f'.editor-node[data-node-id="{ACTION_ID}"]').get_attribute("class") or ""), "Successful step state should be reflected on the canvas node."
         page.get_by_role("tab", name="History").click()
         page.get_by_role("link", name="Open run details").click()
-        page.get_by_role("textbox", name="Workflow name").wait_for()
+        page.get_by_role("heading", name="Canvas test workflow").wait_for()
         page.get_by_role("region", name="Execution steps").get_by_text("succeeded", exact=True).wait_for()
         page.get_by_text("Output data").click()
         page.get_by_text('"value": "Sturdy saved output"').wait_for()
@@ -778,6 +793,8 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
 
         page.goto(f"{base_url.rstrip('/')}/dashboard", wait_until="domcontentloaded", timeout=60000)
         page.get_by_role("heading", name="Your automations, at a glance.").wait_for()
+        page.locator(".dashboard-template-card").first.wait_for()
+        page.wait_for_function("document.querySelectorAll('.dashboard-template-card').length === 3")
         assert page.locator(".dashboard-stat-grid .dashboard-stat").count() == 4
         assert page.locator(".dashboard-template-card").count() == 3, "Overview should show three actual workflow starter previews."
         page.get_by_role("heading", name="Workspace activity").wait_for()
@@ -825,6 +842,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             raise AssertionError(f"Settings did not render at {page.url}: {page.locator('body').inner_text()}\nScripts: {scripts}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nConsole errors: {console_errors}\nFailed requests: {failed_requests}\nFailed responses: {failed_responses}") from error
         page.goto(f"{base_url.rstrip('/')}/settings#security", wait_until="domcontentloaded", timeout=60000)
         page.get_by_role("tab", name="Security").wait_for()
+        page.wait_for_function("document.querySelector('#settings-tab-security')?.getAttribute('aria-selected') === 'true'")
         assert page.get_by_role("tab", name="Security").get_attribute("aria-selected") == "true", "Settings deep links should select their requested section."
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Settings must not overflow on mobile."
@@ -943,6 +961,8 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.goto(f"{base_url.rstrip('/')}/workflows", wait_until="commit", timeout=60000)
         page.get_by_role("heading", name="Workflows", exact=True).wait_for()
         workflow_row = page.locator(".data-table tbody tr").filter(has_text="Canvas test workflow")
+        other_workflow_row = page.locator(".data-table tbody tr").filter(has_text="Member organization workflow")
+        assert other_workflow_row.locator(".workflow-row-menu-trigger").count() == 0, "Delete actions must be hidden when the user is not an admin of that workflow’s organization."
         workflow_row.get_by_role("button", name="More actions for Canvas test workflow").click()
         page.get_by_role("menuitem", name="Delete workflow").click()
         delete_dialog = page.get_by_role("dialog", name="Delete workflow")

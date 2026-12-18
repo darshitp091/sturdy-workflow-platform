@@ -84,7 +84,7 @@ export default function AIWorkflowComposerPage() {
       </section>
       <aside className="ai-composer-aside">
         <div className="ai-composer-canvas-preview" aria-hidden="true"><div className="ai-preview-grid"/><span className="ai-preview-node ai-preview-trigger">Trigger</span><span className="ai-preview-connector"/><span className="ai-preview-node ai-preview-action">Edit Fields</span><span className="ai-preview-connector"/><span className="ai-preview-node ai-preview-app">App action</span><span className="ai-preview-cursor">✳</span></div>
-        <section className="ai-composer-assurance"><h2>Draft first. You stay in control.</h2><ul><li>Only operations Sturdy can execute are allowed in drafts.</li><li>Nothing is saved as a new version or run automatically.</li><li>Review, edit, and save the workflow from the canvas.</li></ul></section>
+        <section className="ai-composer-assurance"><h2>Draft first. You stay in control.</h2><ul><li>Only operations Sturdy can execute are allowed in drafts.</li><li>Opening the canvas creates an empty workflow. Generated steps stay unsaved until you select Save version.</li><li>Nothing runs automatically; review and edit the draft on the canvas first.</li></ul></section>
         <p className="ai-composer-disclosure">Sturdy-v1 is a Sturdy product label powered by AnyRouter and upstream models. Routing may change; generated output may be inaccurate, non-unique, or not copyright-cleared.</p>
       </aside>
     </div>

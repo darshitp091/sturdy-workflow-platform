@@ -16,7 +16,9 @@ export function WorkflowRowMenu({ workflowName, onDelete }: WorkflowRowMenuProps
       const target = event.target as Node | null;
       if (target instanceof Element && target.closest("dialog[open]")) return;
       if (target && (triggerRef.current?.contains(target) || menuRef.current?.contains(target))) return;
+      const restoreTrigger = (event.type === "scroll" || event.type === "resize") && Boolean(menuRef.current?.contains(document.activeElement));
       setPosition(null);
+      if (restoreTrigger) window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
     }
     function onKeyDown(event: KeyboardEvent) {
       if (document.querySelector("dialog[open]")) return;

@@ -20,7 +20,7 @@ export default function WorkflowsPage() {
   const [workflowStatus, setWorkflowStatus] = useState("all");
   const [workflowSort, setWorkflowSort] = useState("updated");
   const [creating, setCreating] = useState(false);
-  const [canDeleteWorkflows, setCanDeleteWorkflows] = useState(false);
+  const [deletableOrganizationIds, setDeletableOrganizationIds] = useState<Set<string>>(new Set());
   const [deleteTarget, setDeleteTarget] = useState<Workflow | null>(null);
   const [deletingWorkflow, setDeletingWorkflow] = useState(false);
   const [notice, setNotice] = useState("");
@@ -38,12 +38,9 @@ export default function WorkflowsPage() {
         if (!active) return;
         setWorkspaces(availableWorkspaces);
         setWorkflows(items);
-        if (availableWorkspaces[0]) {
-          const memberResult = await apiRequest<{ role: string }>(`/organizations/${encodeURIComponent(availableWorkspaces[0].organization_id)}/members`, token).catch(() => null);
-          if (active) {
-            setCanDeleteWorkflows(Boolean(memberResult && ["owner", "admin"].includes(memberResult.role)));
-          }
-        }
+        const organizationIds = [...new Set(availableWorkspaces.map((workspace) => workspace.organization_id))];
+        const memberResults = await Promise.allSettled(organizationIds.map((organizationId) => apiRequest<{ role: string }>(`/organizations/${encodeURIComponent(organizationId)}/members`, token)));
+        if (active) setDeletableOrganizationIds(new Set(memberResults.flatMap((result, index) => result.status === "fulfilled" && ["owner", "admin"].includes(result.value.role) ? [organizationIds[index]] : [])));
       } catch (requestError: unknown) {
         if (active) setError(requestError instanceof Error ? requestError.message : "Could not load workflows.");
       } finally {
@@ -122,7 +119,7 @@ export default function WorkflowsPage() {
         <span className="filter-count">{visibleWorkflows.length} workflows</span>
       </div>
       {loading ? <div className="loading-line">Loading workflows…</div> : visibleWorkflows.length ? <div className="workflow-table-wrap"><table className="data-table"><thead><tr><th>Name</th><th>Status</th><th>Version</th><th>Last updated</th><th /></tr></thead><tbody>
-        {visibleWorkflows.map((workflow) => <tr key={workflow.id}><td><Link className="table-primary-link" href={`/workflows/${workflow.id}`}>{workflow.name}</Link></td><td><span className={`status-pill status-${workflow.status}`}>{workflow.status}</span></td><td>{workflow.current_version_id ? "Saved" : "Draft"}</td><td>{formatDate(workflow.updated_at)}</td><td className="workflow-row-actions"><Link className="workflow-table-action" href={`/workflows/${workflow.id}`}>Open</Link>{canDeleteWorkflows && <WorkflowRowMenu workflowName={workflow.name} onDelete={() => setDeleteTarget(workflow)} />}</td></tr>)}
+        {visibleWorkflows.map((workflow) => <tr key={workflow.id}><td><Link className="table-primary-link" href={`/workflows/${workflow.id}`}>{workflow.name}</Link></td><td><span className={`status-pill status-${workflow.status}`}>{workflow.status}</span></td><td>{workflow.current_version_id ? "Saved" : "Draft"}</td><td>{formatDate(workflow.updated_at)}</td><td className="workflow-row-actions"><Link className="workflow-table-action" href={`/workflows/${workflow.id}`}>Open</Link>{deletableOrganizationIds.has(workflow.organization_id) && <WorkflowRowMenu workflowName={workflow.name} onDelete={() => setDeleteTarget(workflow)} />}</td></tr>)}
       </tbody></table></div> : workflows.length ? <div className="empty-panel"><h3>No workflows match these filters</h3><p>Try a different name or status.</p></div> : !loading && <div className="empty-panel"><div className="empty-glyph">◇</div><h3>No workflows yet</h3><p>Create a workflow to start automating a process.</p><button className="button button-secondary" type="button" onClick={() => void createWorkflow()} disabled={creating}>{creating ? "Creating…" : "+ New workflow"}</button></div>}
     </section>
     <Link className="workflows-ai-entry" href="/workflows/new/ai"><span className="workflows-ai-entry-icon" aria-hidden="true">✳</span><span><strong>Build a workflow with AI</strong><small>Describe the outcome and review an editable draft in the canvas.</small></span><span className="workflows-ai-entry-cta">Open AI builder <span aria-hidden="true">↗</span></span></Link>
