@@ -538,7 +538,10 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             page.get_by_role("heading", name="Apps for your workflows").wait_for(timeout=10000)
         except PlaywrightTimeoutError as error:
             raise AssertionError(f"Overview did not render the app section at {page.url}: {page.locator('body').inner_text()}\nAPI calls: {mocked_api_requests}\nBrowser errors: {browser_errors}\nConsole errors: {console_errors}\nFailed requests: {failed_requests}\nFailed responses: {failed_responses}") from error
-        page.locator(".dashboard-app-chip").first.wait_for()
+        try:
+            page.locator(".dashboard-app-chip").first.wait_for(timeout=10000)
+        except PlaywrightTimeoutError as error:
+            raise AssertionError(f"Dashboard app cards did not load. Body: {page.locator('body').inner_text()}\nAPI calls: {mocked_api_requests}\nFailed responses: {failed_responses}") from error
         assert page.locator(".dashboard-app-chip").count() == 3, "The dashboard should show only configured Nango apps."
         assert page.locator(".dashboard-app-chip").filter(has_text="Slack").count() == 1
         assert page.locator(".dashboard-app-chip").filter(has_text="Notion").count() == 0
@@ -972,7 +975,8 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_role("menuitem", name="Delete workflow").click()
         delete_dialog = page.get_by_role("dialog", name="Delete workflow")
         delete_dialog.get_by_role("button", name="Delete workflow").click()
-        page.get_by_text("No workflows yet", exact=True).wait_for()
+        page.locator(".data-table tbody tr").filter(has_text="Member organization workflow").wait_for()
+        assert page.locator(".workflow-row-menu-trigger").count() == 0, "A member must not see deletion controls for another organization workflow."
         assert workflow_delete_requests == [f"/workflows/{WORKFLOW_ID}"], "Confirmed deletion should call the tenant-protected API once."
 
         assert not browser_errors, f"Unexpected browser errors: {browser_errors}"
