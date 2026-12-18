@@ -822,11 +822,10 @@ async def delete_workflow(
     context: AuthContext = Depends(require_auth),
 ) -> Response:
     await supabase_request(
-        "rest/v1/workflows",
+        "rest/v1/rpc/delete_workflow",
         context.access_token,
-        method="DELETE",
-        params={"id": f"eq.{workflow_id}"},
-        prefer="return=minimal",
+        method="POST",
+        payload={"p_workflow_id": str(workflow_id)},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -871,6 +870,34 @@ async def list_executions(
         context.access_token,
         params={"select": "id,workflow_id,workflow_version_id,organization_id,status,started_at,finished_at,triggered_by", "order": "started_at.desc", "limit": str(bounded_limit)},
     )
+
+
+@router.get("/dashboard/execution-metrics")
+async def get_dashboard_execution_metrics(
+    organization_id: UUID,
+    current_start: datetime,
+    previous_start: datetime,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, int]:
+    if current_start.utcoffset() is None or previous_start.utcoffset() is None:
+        raise HTTPException(status_code=422, detail="Both period dates must include a timezone.")
+    if previous_start >= current_start:
+        raise HTTPException(status_code=422, detail="The previous period must start before the current period.")
+    result = await supabase_request(
+        "rest/v1/rpc/get_dashboard_execution_metrics",
+        context.access_token,
+        method="POST",
+        payload={
+            "p_organization_id": str(organization_id),
+            "p_current_start": current_start.astimezone(timezone.utc).isoformat(),
+            "p_previous_start": previous_start.astimezone(timezone.utc).isoformat(),
+        },
+    )
+    if isinstance(result, list) and result:
+        return result[0]
+    if isinstance(result, dict):
+        return result
+    return {"current_runs": 0, "previous_runs": 0, "current_succeeded": 0, "current_failed": 0, "previous_succeeded": 0, "previous_failed": 0}
 
 
 @router.get("/executions/{execution_id}")

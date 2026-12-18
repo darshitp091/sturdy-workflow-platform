@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { initializePaddle } from "@paddle/paddle-js";
 import type { Paddle } from "@paddle/paddle-js";
 
@@ -34,6 +34,8 @@ type TeamData = {
 type APIKeyRecord = { id: string; name: string; key_prefix: string; key_suffix: string | null; created_at: string; last_used_at: string | null };
 type CreatedAPIKey = APIKeyRecord & { key: string };
 type NotificationPreferences = { workflow_failure_emails: boolean; support_update_emails: boolean; updated_at: string | null };
+type SettingsSection = "account" | "organization" | "team" | "billing" | "api-keys" | "notifications" | "security";
+const settingsSections: SettingsSection[] = ["account", "organization", "team", "billing", "api-keys", "notifications", "security"];
 
 const paddleClientToken = process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN ?? "";
 
@@ -68,6 +70,17 @@ export default function SettingsPage() {
   const [createdApiKey, setCreatedApiKey] = useState<CreatedAPIKey | null>(null);
   const [settingsNotice, setSettingsNotice] = useState("");
   const [settingsActionError, setSettingsActionError] = useState("");
+  const [activeSection, setActiveSection] = useState<SettingsSection>("account");
+
+  useEffect(() => {
+    function activateHashSection() {
+      const section = window.location.hash.slice(1);
+      if (settingsSections.includes(section as SettingsSection)) setActiveSection(section as SettingsSection);
+    }
+    activateHashSection();
+    window.addEventListener("hashchange", activateHashSection);
+    return () => window.removeEventListener("hashchange", activateHashSection);
+  }, []);
 
   useEffect(() => {
     if (!paddleClientToken.startsWith("test_")) return;
@@ -304,13 +317,36 @@ export default function SettingsPage() {
   const checkoutReady = Boolean(paddle && billingStatus?.sandbox_checkout_available);
   const trialEnd = billingStatus?.trial_ends_at ? new Date(billingStatus.trial_ends_at).toLocaleDateString() : "—";
 
+  function openSettingsSection(section: SettingsSection) {
+    setActiveSection(section);
+    window.history.replaceState(null, "", `#${section}`);
+  }
+
+  function moveSettingsTab(event: KeyboardEvent<HTMLButtonElement>, section: SettingsSection) {
+    const currentIndex = settingsSections.indexOf(section);
+    const nextIndex = event.key === "ArrowDown" || event.key === "ArrowRight"
+      ? (currentIndex + 1) % settingsSections.length
+      : event.key === "ArrowUp" || event.key === "ArrowLeft"
+        ? (currentIndex - 1 + settingsSections.length) % settingsSections.length
+        : event.key === "Home" ? 0 : event.key === "End" ? settingsSections.length - 1 : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextSection = settingsSections[nextIndex];
+    openSettingsSection(nextSection);
+    window.requestAnimationFrame(() => document.getElementById(`settings-tab-${nextSection}`)?.focus());
+  }
+
   return <div className="page-stack">
     <section className="page-heading-row"><div><p className="section-label">Account and access</p><h1>Settings</h1><p>Organization details and account access.</p></div></section>
     {error && <div className="inline-alert" role="alert">{error}</div>}
     {settingsNotice && <div className="inline-success" role="status">{settingsNotice}</div>}
     {settingsActionError && <div className="inline-alert" role="alert">{settingsActionError}</div>}
-    <section className="settings-grid settings-grid-expanded">
-      <article className="settings-panel">
+    <div className="settings-experience">
+      <nav className="settings-subnav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+        {([ ["account", "Account", "◉"], ["organization", "Organization", "◇"], ["team", "Team", "♧"], ["billing", "Billing", "$"], ["api-keys", "API Keys", "⌘"], ["notifications", "Notifications", "♧"], ["security", "Security", "◆"] ] as const).map(([section, label, icon]) => <button key={section} id={`settings-tab-${section}`} type="button" role="tab" aria-controls={`settings-panel-${section}`} aria-selected={activeSection === section} tabIndex={activeSection === section ? 0 : -1} className={activeSection === section ? "is-active" : ""} onKeyDown={(event) => moveSettingsTab(event, section)} onClick={() => openSettingsSection(section)}><span aria-hidden="true">{icon}</span>{label}</button>)}
+      </nav>
+      <section className="settings-grid settings-grid-expanded settings-content">
+      <article id="settings-panel-account" role="tabpanel" aria-labelledby="settings-tab-account" tabIndex={0} className="settings-panel" hidden={activeSection !== "account"}>
         <div className="settings-panel-header"><div><h2>Your account</h2><p>Update your email address or password.</p></div></div>
         <form className="settings-inline-form" onSubmit={saveProfile}>
           <label>Email address<input type="email" autoComplete="email" value={accountEmail} onChange={(event) => setAccountEmail(event.target.value)} required /></label>
@@ -318,7 +354,7 @@ export default function SettingsPage() {
           <div className="settings-inline-actions"><button className="button button-secondary button-compact" type="submit" disabled={savingProfile || (accountEmail.trim() === user?.email && !newPassword)}>{savingProfile ? "Saving…" : "Save account changes"}</button></div>
         </form>
       </article>
-      <article className="settings-panel">
+      <article id="settings-panel-organization" role="tabpanel" aria-labelledby="settings-tab-organization" tabIndex={0} className="settings-panel" hidden={activeSection !== "organization"}>
         <div className="settings-panel-header"><div><h2>Organization</h2><p>Organization details are shared with your team.</p></div></div>
         <form className="settings-inline-form" onSubmit={saveOrganization}>
           <label>Organization name<input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} maxLength={120} required disabled={!team || !["owner", "admin"].includes(team.role)} /></label>
@@ -327,7 +363,7 @@ export default function SettingsPage() {
           <div className="settings-inline-actions"><button className="button button-secondary button-compact" type="submit" disabled={savingOrganization || !organization || !team || !["owner", "admin"].includes(team.role) || !organizationName.trim()}>{savingOrganization ? "Saving…" : "Save organization"}</button></div>
         </form>
       </article>
-      <article className="settings-panel settings-panel-full">
+      <article id="settings-panel-team" role="tabpanel" aria-labelledby="settings-tab-team" tabIndex={0} className="settings-panel settings-panel-full" hidden={activeSection !== "team"}>
         <div className="settings-panel-header"><div><h2>Team members</h2><p>Review access by role and invite teammates to this organization.</p></div></div>
         {teamUnavailable && <p className="settings-inline-message">Team details aren’t available right now. Only organization owners and admins can manage members.</p>}
         {team && <>
@@ -336,7 +372,7 @@ export default function SettingsPage() {
           {team.role === "owner" || team.role === "admin" ? <form className="settings-inline-form settings-invite-form" onSubmit={inviteMember}><label>Invite by email<input type="email" autoComplete="off" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" required /></label><label>Role<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as "member" | "viewer")}><option value="member">Member — can build workflows</option><option value="viewer">Viewer — can view workspace</option></select></label><div className="settings-inline-actions"><button className="button button-primary button-compact" type="submit" disabled={inviting || !inviteEmail.trim()}>{inviting ? "Sending invite…" : "Invite member"}</button></div></form> : <p className="settings-inline-message">Only an owner or admin can invite members.</p>}
         </>}
       </article>
-      <article className="settings-panel">
+      <article id="settings-panel-notifications" role="tabpanel" aria-labelledby="settings-tab-notifications" tabIndex={0} className="settings-panel" hidden={activeSection !== "notifications"}>
         <div className="settings-panel-header"><div><h2>Notifications</h2><p>Choose the updates you’d like to receive.</p></div></div>
         <form onSubmit={savePreferences}>
           <label className="settings-preference-row"><input type="checkbox" checked={preferences.workflow_failure_emails} onChange={(event) => setPreferences((current) => ({ ...current, workflow_failure_emails: event.target.checked }))} /><span><strong>Workflow failures</strong><small>Email alerts for failed workflow runs are not available yet.</small></span></label>
@@ -344,7 +380,7 @@ export default function SettingsPage() {
           <div className="settings-inline-actions"><button className="button button-secondary button-compact" type="submit" disabled={savingPreferences || !organization}>{savingPreferences ? "Saving…" : "Save preferences"}</button></div>
         </form>
       </article>
-      <article className="settings-panel">
+      <article id="settings-panel-api-keys" role="tabpanel" aria-labelledby="settings-tab-api-keys" tabIndex={0} className="settings-panel" hidden={activeSection !== "api-keys"}>
         <div className="settings-panel-header"><div><h2>API keys</h2><p>Read workflow and run details from your own tools.</p></div></div>
         {apiKeysUnavailable && <p className="settings-inline-message">API keys aren’t available for this account right now.</p>}
         {apiKeys.length > 0 && <div className="settings-member-list" aria-label="API keys">{apiKeys.map((key) => <div className="settings-member-row" key={key.id}><span><strong>{key.name}</strong><small><code>{key.key_prefix}••••{key.key_suffix ?? "••••"}</code> · Created {new Date(key.created_at).toLocaleDateString()}{key.last_used_at ? ` · Last used ${new Date(key.last_used_at).toLocaleDateString()}` : " · Not used yet"}</small></span>{team?.role === "owner" && <button className="settings-text-button" type="button" onClick={() => void revokeApiKey(key.id)}>Revoke</button>}</div>)}</div>}
@@ -352,8 +388,8 @@ export default function SettingsPage() {
         {team?.role === "owner" ? <form className="settings-inline-form" onSubmit={createApiKey}><label>Key name<input value={apiKeyName} onChange={(event) => setApiKeyName(event.target.value)} maxLength={120} placeholder="For example, reporting tool" required /></label><div className="settings-inline-actions"><button className="button button-secondary button-compact" type="submit" disabled={creatingApiKey || !apiKeyName.trim() || apiKeys.length >= 10}>{creatingApiKey ? "Creating…" : "Generate new key"}</button><small>Up to 10 keys. Keys can only read workflow and execution metadata.</small></div></form> : <p className="settings-inline-message">Only the organization owner can create or revoke API keys.</p>}
         {createdApiKey && <div className="settings-secret-output"><strong>Copy this key now</strong><code>{createdApiKey.key}</code><div className="settings-inline-actions"><button className="button button-secondary button-compact" type="button" onClick={() => void navigator.clipboard.writeText(createdApiKey.key).then(() => setSettingsNotice("API key copied."), () => setSettingsActionError("Clipboard access was blocked. Select and copy the key above."))}>Copy key</button><button className="settings-text-button" type="button" onClick={() => setCreatedApiKey(null)}>Hide key</button></div></div>}
       </article>
-      <article className="settings-panel settings-panel-full"><h2>Security and compliance</h2><p>Your organization’s workspace data is separated from other organizations. Sturdy has not completed SOC 2 or GDPR certification.</p></article>
-      <article className="settings-panel billing-settings-panel">
+      <article id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" tabIndex={0} className="settings-panel settings-panel-full" hidden={activeSection !== "security"}><h2>Security and compliance</h2><p>Your organization’s workspace data is separated from other organizations. Sturdy has not completed SOC 2 or GDPR certification.</p></article>
+      <article id="settings-panel-billing" role="tabpanel" aria-labelledby="settings-tab-billing" tabIndex={0} className="settings-panel billing-settings-panel" hidden={activeSection !== "billing"}>
         <div className="billing-panel-heading"><div><h2>Billing</h2><p>Paddle sandbox preview. Live charging is disabled.</p></div><button className="button button-secondary button-compact" type="button" onClick={() => void refreshBillingStatus()} disabled={billingLoading || !workspace}>{billingLoading ? "Refreshing…" : "Refresh"}</button></div>
         {billingError && <p className="billing-inline-error" role="alert">{billingError}</p>}
         {billingLoading && <p className="billing-muted">Loading plan and usage…</p>}
@@ -378,6 +414,7 @@ export default function SettingsPage() {
         </div>
         <p className="billing-live-gate">No live checkout or customer charges are enabled.</p>
       </article>
-    </section>
+      </section>
+    </div>
   </div>;
 }
