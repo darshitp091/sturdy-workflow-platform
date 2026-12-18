@@ -620,6 +620,11 @@ body {
 .app-frame-editor .ai-canvas-progress > div { display: grid; flex: 1 1 220px; gap: 3px; }
 .app-frame-editor .ai-canvas-progress strong { font-size: 9px; }
 .app-frame-editor .ai-canvas-progress > div > span { color: #716991; font-size: 8px; line-height: 1.45; }
+.app-frame-editor .ai-canvas-setup { display: grid; flex: 1 1 100%; gap: 7px; padding: 9px 11px; border: 1px solid #d7e5d8; border-radius: 9px; background: #fff; color: #345b3e; }
+.app-frame-editor .ai-canvas-setup strong { font-size: 8px; }
+.app-frame-editor .ai-canvas-setup ul { display: grid; gap: 4px; margin: 0; padding-left: 15px; color: #4f6655; font-size: 8px; line-height: 1.45; }
+.app-frame-editor .ai-canvas-setup p { margin: 0; color: #65796a; font-size: 8px; line-height: 1.45; }
+.app-frame-editor .ai-canvas-setup button { justify-self: start; }
 .app-frame-editor .ai-progress-complete { border-color: #c6e2cc; background: #f2faf3; color: #24744a; }
 .app-frame-editor .ai-progress-complete .ai-canvas-progress-mark { background: #dcefe0; color: #24744a; }
 .app-frame-editor .ai-progress-error { border-color: #eadfc9; background: #fff8e9; color: #79500d; }

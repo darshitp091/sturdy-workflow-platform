@@ -23,6 +23,7 @@ export default function AIWorkflowComposerPage() {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  const runnableApps = status?.apps?.filter((app) => app.runnable_operations.length > 0) ?? [];
 
   useEffect(() => {
     if (!accessToken) return;
@@ -84,6 +85,13 @@ export default function AIWorkflowComposerPage() {
       </section>
       <aside className="ai-composer-aside">
         <div className="ai-composer-canvas-preview" aria-hidden="true"><div className="ai-preview-grid"/><span className="ai-preview-node ai-preview-trigger">Trigger</span><span className="ai-preview-connector"/><span className="ai-preview-node ai-preview-action">Edit Fields</span><span className="ai-preview-connector"/><span className="ai-preview-node ai-preview-app">App action</span><span className="ai-preview-cursor">✳</span></div>
+        <section className="ai-composer-app-capabilities" aria-label="Available app actions">
+          <h2>App actions available here</h2>
+          {status?.app_catalog_available === false ? <p>The app list isn’t available right now. Sturdy will not guess or replace an app you name.</p>
+            : runnableApps.length ? <ul>{runnableApps.slice(0, 4).map((app) => <li key={app.provider}><strong>{app.display_name}</strong><span>{app.connected ? "Account connected" : "Needs connection"}</span><small>{app.runnable_operations.map((operation) => operation.title).join(", ")}</small></li>)}</ul>
+              : <p>No app actions can be drafted in this workspace right now. If you request an unavailable app step, Sturdy will explain the limitation instead of making a different workflow.</p>}
+          <p className="ai-composer-app-consent">If an available app needs a connection, review the draft first, then choose Connect on its canvas node and approve sign-in yourself. Your workspace may require an owner or admin to connect it.</p>
+        </section>
         <section className="ai-composer-assurance"><h2>Draft first. You stay in control.</h2><ul><li>Only operations Sturdy can execute are allowed in drafts.</li><li>Opening the canvas creates an empty workflow. Generated steps stay unsaved until you select Save version.</li><li>Nothing runs automatically; review and edit the draft on the canvas first.</li></ul></section>
         <p className="ai-composer-disclosure">Sturdy-v1 is a Sturdy product label powered by AnyRouter and upstream models. Routing may change; generated output may be inaccurate, non-unique, or not copyright-cleared.</p>
       </aside>

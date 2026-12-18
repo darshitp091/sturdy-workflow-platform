@@ -273,6 +273,7 @@ export default function WorkflowEditorPage() {
   const [aiBuildState, setAIBuildState] = useState<"idle" | "generating" | "building" | "complete" | "error">("idle");
   const [aiBuildingNodeId, setAIBuildingNodeId] = useState<string | null>(null);
   const [aiBuildMessage, setAIBuildMessage] = useState("");
+  const [aiRequiredSetup, setAIRequiredSetup] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [runConnectionWarning, setRunConnectionWarning] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -340,6 +341,7 @@ export default function WorkflowEditorPage() {
     const isCurrentBuild = () => !aiBuildCancelled.current && activeWorkflowId.current === targetWorkflowId;
     setAIBuildState("generating");
     setAIBuildMessage("Sturdy-v1 is preparing a draft from the steps it can currently build.");
+    setAIRequiredSetup([]);
     setError("");
     try {
       const response = await apiRequest<WorkflowDraftResponse>("/ai/workflow-drafts", accessToken, {
@@ -348,8 +350,13 @@ export default function WorkflowEditorPage() {
       });
       const draft = response.drafts[0];
       const nextDefinition = normalizeWorkflowDefinition(draft?.definition);
-      if (!draft || !nextDefinition.nodes.length) throw new Error("The assistant did not return a workflow step. Try a more specific description or build manually.");
       if (!isCurrentBuild()) return;
+      if (!draft || !nextDefinition.nodes.length) {
+        setAIBuildState("error");
+        setAIBuildMessage(response.message || "This request needs an app step that isn’t available to draft here yet.");
+        return;
+      }
+      setAIRequiredSetup(draft.required_setup ?? []);
       setName(draft.name);
       setWorkflow((current) => current ? { ...current, name: draft.name } : current);
       setDefinition(emptyDefinition);
@@ -864,6 +871,7 @@ export default function WorkflowEditorPage() {
   if (!workflow) return <section className="editor-unavailable"><Link className="back-link" href="/workflows">← Workflows</Link><div className="empty-glyph" aria-hidden="true">◇</div><h1>We couldn’t open this workflow</h1><p>{error || "The workflow may have been removed or you may not have access to it."}</p><button className="button button-secondary" type="button" onClick={() => { setError(""); setLoading(true); setLoadAttempt((attempt) => attempt + 1); }}>Try again</button></section>;
 
   const runDisabled = aiBuildInProgress || running || saving || hasUnsavedChanges || !validation.isValid || !workflow.current_version_id;
+  const firstDraftAppNode = definition.nodes.find((node) => providerNodeByType.has(node.type));
   const connectionWarning = missingConnectionNodes.length === 1
     ? "1 node needs a connected account before this can run."
     : `${missingConnectionNodes.length} nodes need a connected account before this can run.`;
@@ -885,6 +893,7 @@ export default function WorkflowEditorPage() {
       <div><strong>{aiBuildState === "generating" ? "Preparing your draft" : aiBuildState === "building" ? "Building on the canvas" : aiBuildState === "complete" ? "Draft ready for review" : "Continue manually"}</strong><span>{aiBuildMessage}</span></div>
       {aiBuildState === "complete" && <button className="button button-primary button-compact" type="button" onClick={saveWorkflow} disabled={saving || !hasUnsavedChanges}>{saving ? "Saving…" : "Save version"}</button>}
       {aiBuildState === "error" && <button className="button button-secondary button-compact" type="button" onClick={() => { setError(""); setAdding(true); setPanelTab("build"); }}>Open node library</button>}
+      {aiBuildState === "complete" && aiRequiredSetup.length > 0 && <div className="ai-canvas-setup"><strong>Finish app setup after reviewing</strong><ul>{aiRequiredSetup.map((item) => <li key={item}>{item}</li>)}</ul><p>To authorize an app, select its node and choose Connect account. Sturdy-v1 will not start sign-in for you; workspace owner or admin access may be required.</p>{firstDraftAppNode && <button className="button button-secondary button-compact" type="button" onClick={() => { setSelectedNodeId(firstDraftAppNode.id); setPanelTab("build"); }}>{`Configure ${nodeLabel(firstDraftAppNode)}`}</button>}</div>}
     </section>}
     {runConnectionWarning && <section className="run-connection-warning" role="status" aria-label="Workflow connection requirements">
       <div><strong>{connectionWarning}</strong><span>Connect the accounts below, then save a new version before running.</span></div>

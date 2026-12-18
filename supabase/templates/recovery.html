@@ -1,21 +1,21 @@
 <!doctype html>
 <html lang="en">
-  <body style="margin:0;background:#f3f6fb;color:#14243a;font-family:Arial,Helvetica,sans-serif;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:32px 12px;background:#f3f6fb;">
-      <tr><td align="center"><table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;background:#fff;border:1px solid #dfe6f0;border-radius:16px;">
-        <tr><td style="padding:24px 32px;background:#143a9b;color:#fff;font-size:18px;font-weight:700;letter-spacing:.04em;">STURDY</td></tr>
-        <tr><td style="padding:32px;">
-          <p style="margin:0 0 8px;color:#5271ba;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;">Account security</p>
-          <h1 style="margin:0 0 16px;font-size:26px;line-height:1.25;">Reset your password</h1>
-          <p style="margin:0 0 24px;color:#52637a;font-size:15px;line-height:1.6;">We received a request to reset the password for your Sturdy account. Use the secure button below to choose a new password.</p>
-          <p style="margin:0 0 24px;"><a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:13px 20px;border-radius:8px;background:#d9f36a;color:#14243a;font-size:14px;font-weight:700;text-decoration:none;">Choose a new password</a></p>
-          <p style="margin:0 0 8px;color:#718198;font-size:13px;">Or enter this one-time code in Sturdy:</p>
-          <p style="margin:0 0 24px;color:#143a9b;font-size:24px;font-weight:700;letter-spacing:.2em;">{{ .Token }}</p>
-          <p style="margin:0;color:#718198;font-size:12px;line-height:1.6;">If the button doesn’t open, copy this link into your browser:<br><span style="word-break:break-all;">{{ .ConfirmationURL }}</span></p>
-          <p style="margin:24px 0 0;color:#718198;font-size:12px;line-height:1.6;">If you didn’t request a password reset, ignore this email. Your password won’t change unless you complete the reset.</p>
-        </td></tr>
-        <tr><td style="padding:18px 32px;border-top:1px solid #e3eaf3;color:#718198;font-size:12px;">Sturdy · Workflow automation made clear</td></tr>
-      </table></td></tr>
-    </table>
+  <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="color-scheme" content="light"><title>Reset your Sturdy password</title></head>
+  <body style="margin:0;padding:0;background:#f2f6fb;color:#132541;font-family:Arial,Helvetica,sans-serif;">
+    <span class="email-preheader" style="display:none!important;visibility:hidden;opacity:0;color:transparent;height:0;width:0;max-height:0;max-width:0;overflow:hidden;mso-hide:all;">A secure link to choose a new Sturdy password.</span>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;padding:32px 12px;background:#f2f6fb;"><tr><td align="center">
+      <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid #dce5f1;border-radius:14px;">
+        <tr><td height="5" bgcolor="#c5ee68" style="height:5px;font-size:0;line-height:0;">&nbsp;</td></tr>
+        <tr><td class="email-brand" bgcolor="#12319e" style="padding:22px 30px;background:#12319e;color:#ffffff;"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td valign="middle"><table role="presentation" width="42" height="42" cellspacing="0" cellpadding="0" border="0" style="width:42px;height:42px;border-radius:11px;background:#1b48e8;"><tr><td align="center" style="color:#c5ee68;font-size:12px;font-weight:700;line-height:15px;">●─●<br>　●</td></tr></table></td><td width="12" style="width:12px;font-size:0;">&nbsp;</td><td valign="middle"><strong style="font-size:19px;letter-spacing:-.03em;">Sturdy</strong><br><span style="color:#dce7ff;font-size:11px;">Workflows that stay clear</span></td></tr></table></td></tr>
+        <tr><td style="padding:34px 30px 30px;"><p style="margin:0 0 10px;color:#315bd0;font-size:13px;font-weight:700;">Account security</p>
+          <h1 style="margin:0 0 14px;color:#132541;font-size:27px;line-height:1.2;letter-spacing:-.03em;">Choose a new password</h1>
+          <p style="margin:0 0 24px;color:#526782;font-size:15px;line-height:1.65;">We received a request to reset your Sturdy password. Use the secure link below to choose a new one.</p>
+          <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px;"><tr><td bgcolor="#c5ee68" style="border-radius:8px;background:#c5ee68;"><a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:14px 21px;border-radius:8px;color:#132541;font-size:14px;font-weight:700;text-decoration:none;">Reset my password</a></td></tr></table>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 23px;background:#f4f7fc;border:1px solid #e1e9f4;border-radius:9px;"><tr><td style="padding:15px 17px;"><p style="margin:0 0 7px;color:#60718b;font-size:12px;">Or enter this one-time code in Sturdy:</p><p style="margin:0;color:#12319e;font-size:23px;font-weight:700;letter-spacing:.18em;">{{ .Token }}</p></td></tr></table>
+          <p style="margin:0 0 18px;color:#657890;font-size:12px;line-height:1.6;">If the button doesn’t open, copy this secure link into your browser:<br><a href="{{ .ConfirmationURL }}" style="color:#1b48e8;word-break:break-all;">{{ .ConfirmationURL }}</a></p>
+          <p style="margin:0;padding-top:16px;border-top:1px solid #e8edf5;color:#78879c;font-size:12px;line-height:1.55;">If you didn’t request this, ignore the message. Your password won’t change unless you complete the reset.</p>
+        </td></tr><tr><td style="padding:17px 30px;border-top:1px solid #e8edf5;color:#78879c;font-size:11px;line-height:1.6;">Sturdy helps teams build clear, dependable workflows.<br><a href="https://www.usesturdy.online" style="color:#315bd0;text-decoration:none;">usesturdy.online</a></td></tr>
+      </table>
+    </td></tr></table>
   </body>
 </html>

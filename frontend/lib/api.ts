@@ -72,6 +72,15 @@ export type SturdyAIStatus = {
   assistant_name: string;
   provider: string;
   available: boolean;
+  app_catalog_available?: boolean;
+  apps?: {
+    provider: string;
+    display_name: string;
+    connectable: boolean;
+    connected: boolean;
+    registered_operations: { type: string; title: string }[];
+    runnable_operations: { type: string; title: string }[];
+  }[];
   operations: { type: string; title: string }[];
 };
 
