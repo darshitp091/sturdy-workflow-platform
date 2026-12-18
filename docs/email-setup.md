@@ -49,7 +49,7 @@ Save, then send a test signup confirmation and password reset to an inbox you co
 
 ## 5. Configure the branded hosted templates
 
-The source templates are in `supabase/templates/` and are referenced by `supabase/config.toml` for local Supabase. Hosted Supabase does **not** automatically read those files; open **Authentication → Email Templates** in the hosted dashboard and copy the matching HTML file into each template:
+The source templates are in `supabase/templates/` and are referenced by `supabase/config.toml` for local Supabase. They use Sturdy’s blue-and-meadow palette, a responsive table layout, inline styles, and text-based branding so the message remains readable if images are blocked. Hosted Supabase does **not** automatically read those files; open **Authentication → Email Templates** in the hosted dashboard and copy the matching HTML file into each template:
 
 - Confirm signup → `confirmation.html`
 - Reset password → `recovery.html`
@@ -58,7 +58,7 @@ The source templates are in `supabase/templates/` and are referenced by `supabas
 - Change email address → `email_change.html`
 - Reauthentication → `reauthentication.html`
 
-The repository also includes password-changed and email-changed security notification templates. Enable those only from the hosted Auth security-notification controls and review the wording/available variables before saving. Keep the existing confirmation URL/token placeholders intact. Leave Resend click/open tracking disabled for Auth messages because link rewriting and link-prefetching scanners can consume one-time confirmation URLs. Test each enabled flow; confirmation, recovery, email change, invite, and magic link are distinct templates and should not all be assumed to have fired after one test.
+The repository also includes password-changed and email-changed security notification templates. Enable those only from the hosted Auth security-notification controls and review the wording/available variables before saving. Keep every Supabase placeholder intact when copying the HTML. After a template edit, save the corresponding hosted template; changing this repository alone does not change emails sent by the live project. Leave Resend click/open tracking disabled for Auth messages because link rewriting and link-prefetching scanners can consume one-time confirmation URLs. Test each enabled flow; confirmation, recovery, email change, invite, reauthentication, and magic link are distinct templates and should not all be assumed to have fired after one test.
 
 ## 6. Configure Sturdy's support sender
 

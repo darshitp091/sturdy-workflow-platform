@@ -20,6 +20,37 @@ def test_supabase_auth_templates_exist_and_match_config() -> None:
     for template in (*templates.values(), *notifications.values()):
         path = REPOSITORY_ROOT / template["content_path"].removeprefix("./")
         assert path.is_file()
+        content = path.read_text(encoding="utf-8").lower()
+        assert 'name="viewport"' in content
+        assert "email-preheader" in content
+        assert "email-brand" in content
+        assert "#1b48e8" in content
+        assert "#c5ee68" in content
+        assert "https://www.usesturdy.online" in content
+        assert content.count('role="presentation"') >= 3
+
+    expected_action_variables = {
+        "confirmation": "{{ .confirmationurl }}",
+        "recovery": "{{ .confirmationurl }}",
+        "magic_link": "{{ .confirmationurl }}",
+        "invite": "{{ .confirmationurl }}",
+        "email_change": "{{ .confirmationurl }}",
+        "reauthentication": "{{ .token }}",
+        "password_changed": "https://www.usesturdy.online/reset-password",
+        "email_changed": "https://www.usesturdy.online/reset-password",
+    }
+    for template_name, template in templates.items():
+        content = (REPOSITORY_ROOT / template["content_path"].removeprefix("./")).read_text(encoding="utf-8").lower()
+        assert expected_action_variables[template_name] in content
+    for template_name, template in notifications.items():
+        content = (REPOSITORY_ROOT / template["content_path"].removeprefix("./")).read_text(encoding="utf-8").lower()
+        assert expected_action_variables[template_name] in content
+
+    email_change = (REPOSITORY_ROOT / templates["email_change"]["content_path"].removeprefix("./")).read_text(encoding="utf-8")
+    email_changed = (REPOSITORY_ROOT / notifications["email_changed"]["content_path"].removeprefix("./")).read_text(encoding="utf-8")
+    assert "{{ .NewEmail }}" in email_change
+    assert "{{ .OldEmail }}" in email_changed
+    assert "{{ .Email }}" in email_changed
 
 
 def test_email_is_not_sent_without_server_side_resend_configuration(monkeypatch: pytest.MonkeyPatch) -> None:

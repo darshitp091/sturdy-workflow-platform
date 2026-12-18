@@ -41,6 +41,8 @@ async def workspace_request(path: str, access_token: str, **kwargs: object) -> o
         return [{"id": str(WORKSPACE_ID), "organization_id": ORGANIZATION_ID}]
     if path == "rest/v1/organization_members":
         return [{"role": "member"}]
+    if path == "rest/v1/connections":
+        return []
     raise AssertionError(f"Unexpected request: {path}")
 
 
@@ -72,8 +74,13 @@ class FakeClient:
 
 def install_workspace_and_ai_mocks(monkeypatch: pytest.MonkeyPatch, content: str) -> dict[str, object]:
     observed: dict[str, object] = {}
+
+    async def empty_provider_catalog() -> list[dict[str, object]]:
+        return []
+
     monkeypatch.setattr(ai_workflows, "get_settings", configured_settings)
     monkeypatch.setattr(ai_workflows, "supabase_request", workspace_request)
+    monkeypatch.setattr(ai_workflows, "list_provider_catalog", empty_provider_catalog)
     monkeypatch.setattr(ai_workflows, "_request_times", {})
     monkeypatch.setattr(ai_workflows.httpx, "AsyncClient", lambda **kwargs: FakeClient(FakeResponse(content), observed))
     return observed
@@ -90,6 +97,73 @@ def test_ai_status_is_workspace_scoped_and_lists_only_enabled_operations(monkeyp
     assert status["provider"] == "AnyRouter"
     assert status["available"] is True
     assert {operation["type"] for operation in status["operations"]} == {"trigger.manual", "action.set"}
+
+
+def test_ai_status_returns_only_safe_configured_app_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ai_workflows, "get_settings", configured_settings)
+    monkeypatch.setattr(ai_workflows, "restricted_egress_ready", lambda: True)
+
+    async def provider_catalog() -> list[dict[str, object]]:
+        return [
+            {
+                "provider": "slack",
+                "display_name": "Slack",
+                "connectable": True,
+                "workflow_ready": True,
+                "registered_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+                "runnable_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+                "integrations": [{"id": "private-nango-integration-key", "display_name": "Sturdy Slack"}],
+            },
+            {
+                "provider": "gmail",
+                "display_name": "Gmail",
+                "connectable": True,
+                "workflow_ready": False,
+                "registered_operations": [],
+                "runnable_operations": [],
+                "integrations": [{"id": "private-gmail-integration-key", "display_name": "Sturdy Gmail"}],
+            },
+        ]
+
+    async def workspace_with_connections(path: str, access_token: str, **kwargs: object) -> object:
+        assert access_token == ACCESS_TOKEN
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": ORGANIZATION_ID}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "member"}]
+        if path == "rest/v1/connections":
+            assert kwargs["params"]["select"] == "provider"
+            return [{"provider": "slack", "nango_connection_id": "private-account-id"}]
+        raise AssertionError(f"Unexpected request: {path}")
+
+    monkeypatch.setattr(ai_workflows, "supabase_request", workspace_with_connections)
+    monkeypatch.setattr(ai_workflows, "list_provider_catalog", provider_catalog)
+
+    status = asyncio.run(ai_workflows.get_ai_status(member_context(), WORKSPACE_ID))
+
+    assert status["apps"] == [
+        {
+            "provider": "gmail",
+            "display_name": "Gmail",
+            "connectable": True,
+            "connected": False,
+            "registered_operations": [],
+            "runnable_operations": [],
+        },
+        {
+            "provider": "slack",
+            "display_name": "Slack",
+            "connectable": True,
+            "connected": True,
+            "registered_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+            "runnable_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+        },
+    ]
+    assert {operation["type"] for operation in status["operations"]} == {
+        "trigger.manual", "action.set", "action.slack.send_message",
+    }
+    assert "private-nango-integration-key" not in str(status)
+    assert "private-account-id" not in str(status)
 
 
 def test_ai_workflow_request_requires_explicit_disclosure_acceptance() -> None:
@@ -148,6 +222,19 @@ def test_ai_draft_allows_only_registered_provider_operations_and_never_invents_c
     install_workspace_and_ai_mocks(monkeypatch, json.dumps(response))
     monkeypatch.setattr(ai_workflows, "restricted_egress_ready", lambda: True)
 
+    async def configured_slack_catalog() -> list[dict[str, object]]:
+        return [{
+            "provider": "slack",
+            "display_name": "Slack",
+            "connectable": True,
+            "workflow_ready": True,
+            "registered_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+            "runnable_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+            "integrations": [{"id": "private-integration-id", "display_name": "Sturdy Slack"}],
+        }]
+
+    monkeypatch.setattr(ai_workflows, "list_provider_catalog", configured_slack_catalog)
+
     result = asyncio.run(ai_workflows.generate_workflow_drafts(
         member_context(), workspace_id=WORKSPACE_ID, prompt="Draft a Slack notification", max_drafts=1, ai_disclosure_accepted=True
     ))
@@ -156,7 +243,94 @@ def test_ai_draft_allows_only_registered_provider_operations_and_never_invents_c
     assert action["type"] == "action.slack.send_message"
     assert "connection_record_id" not in action["config"]
     assert "channel" not in action["config"]
-    assert "connected Slack account" in result["drafts"][0]["required_setup"][0]
+    assert "Connect a Slack account" in result["drafts"][0]["required_setup"][0]
+
+
+def test_ai_explicit_app_request_uses_configured_operation_and_never_starts_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = {
+        "message": "I drafted the Slack message. Connect and review the destination before saving.",
+        "drafts": [{
+            "name": "Notify the team",
+            "summary": "Send the requested update through Slack.",
+            "steps": [{"type": "action.slack.send_message", "label": "Send Slack update", "config": {"text": "A new item is ready for review."}}],
+        }],
+    }
+    observed = install_workspace_and_ai_mocks(monkeypatch, json.dumps(response))
+    monkeypatch.setattr(ai_workflows, "restricted_egress_ready", lambda: True)
+    catalog_reads: list[str] = []
+
+    async def configured_slack_catalog() -> list[dict[str, object]]:
+        catalog_reads.append("catalog")
+        return [{
+            "provider": "slack",
+            "display_name": "Slack",
+            "connectable": True,
+            "workflow_ready": True,
+            "registered_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+            "runnable_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+            "integrations": [{"id": "must-not-reach-model", "display_name": "Private test integration"}],
+        }]
+
+    monkeypatch.setattr(ai_workflows, "list_provider_catalog", configured_slack_catalog)
+
+    async def workspace_with_private_connection(path: str, access_token: str, **kwargs: object) -> object:
+        assert access_token == ACCESS_TOKEN
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": ORGANIZATION_ID}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "member"}]
+        if path == "rest/v1/connections":
+            return [{
+                "provider": "slack",
+                "nango_connection_id": "private-account-id",
+                "nango_integration_id": "private-integration-id",
+                "account_email": "person@example.com",
+            }]
+        raise AssertionError(f"Unexpected request: {path}")
+
+    monkeypatch.setattr(ai_workflows, "supabase_request", workspace_with_private_connection)
+    result = asyncio.run(ai_workflows.generate_workflow_drafts(
+        member_context(),
+        workspace_id=WORKSPACE_ID,
+        prompt="When I ask for an update, send it to Slack.",
+        max_drafts=1,
+        ai_disclosure_accepted=True,
+    ))
+
+    system_prompt = observed["payload"]["messages"][0]["content"]
+    action = result["drafts"][0]["definition"]["nodes"][1]
+    assert "Slack" in system_prompt
+    assert "action.slack.send_message" in system_prompt
+    assert "user-initiated" in system_prompt
+    assert '"connected":true' in system_prompt
+    assert "private-account-id" not in system_prompt
+    assert "private-integration-id" not in system_prompt
+    assert "Private test integration" not in system_prompt
+    assert "person@example.com" not in system_prompt
+    assert action["type"] == "action.slack.send_message"
+    assert "connection_record_id" not in action["config"]
+    assert "Select a connected Slack account" in result["drafts"][0]["required_setup"][0]
+    assert catalog_reads == ["catalog"]
+    assert "rest/v1/integrations/connect-session" not in str(observed)
+
+
+def test_ai_can_return_an_explanation_without_a_fake_partial_draft(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = {
+        "message": "Gmail actions are not available in workflow drafts yet, so I haven’t replaced that step with another app.",
+        "drafts": [],
+    }
+    install_workspace_and_ai_mocks(monkeypatch, json.dumps(response))
+
+    result = asyncio.run(ai_workflows.generate_workflow_drafts(
+        member_context(),
+        workspace_id=WORKSPACE_ID,
+        prompt="When a new email arrives in Gmail, send a Slack message.",
+        max_drafts=1,
+        ai_disclosure_accepted=True,
+    ))
+
+    assert result["drafts"] == []
+    assert "Gmail actions are not available" in result["message"]
 
 
 def test_ai_draft_rejects_an_operation_when_restricted_egress_is_not_ready(monkeypatch: pytest.MonkeyPatch) -> None:
