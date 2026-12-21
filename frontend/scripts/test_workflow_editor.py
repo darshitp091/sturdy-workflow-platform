@@ -88,8 +88,19 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
     workflow_deleted = False
     workflow_delete_requests: list[str] = []
     ai_available = False
+    ai_status_failures = 1
     ai_draft_requests = 0
+    ai_draft_failures = 1
+    ai_empty_draft_failures = 1
+    ai_defer_next = False
+    ai_pending_route: object | None = None
     ai_workflow: dict[str, object] | None = None
+    ai_versions: list[dict[str, object]] = []
+    ai_stored_definition: dict[str, object] = {"nodes": [], "connections": []}
+    workflow_creation_requests = 0
+    ai_copilot_requests = 0
+    public_copilot_requests = 0
+    support_ticket_posts = 0
     execution_requests = 0
     execution_status = "succeeded"
     integration_connections: list[dict[str, object]] = []
@@ -146,7 +157,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         nonlocal nango_session_requests
         nonlocal support_ticket
         nonlocal workflow_deleted
-        nonlocal ai_available, ai_draft_requests, ai_workflow
+        nonlocal ai_available, ai_status_failures, ai_draft_requests, ai_draft_failures, ai_empty_draft_failures, ai_defer_next, ai_pending_route, ai_workflow, ai_versions, ai_stored_definition, workflow_creation_requests, ai_copilot_requests, public_copilot_requests, support_ticket_posts
         request = route.request  # type: ignore[attr-defined]
         if request.resource_type == "document":
             route.continue_()  # type: ignore[attr-defined]
@@ -206,7 +217,10 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         elif path == "/workflows" and request.method == "GET":
             fulfill(route, [] if workflow_deleted else [workflow_payload(), secondary_workflow_payload()])
         elif path == "/workflows" and request.method == "POST":
+            workflow_creation_requests += 1
             created_definition = request.post_data_json["definition"]
+            ai_stored_definition = created_definition
+            ai_versions = [{"id": "ai-version-1", "version_number": 1, "created_at": CREATED_AT, "definition": created_definition}]
             ai_workflow = {
                 "id": "ai-draft-workflow",
                 "workspace_id": INTEGRATIONS_WORKSPACE_ID,
@@ -216,7 +230,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "current_version_id": "ai-version-1",
                 "created_at": CREATED_AT,
                 "updated_at": CREATED_AT,
-                "current_version": {"id": "ai-version-1", "version_number": 1, "definition": created_definition},
+                "current_version": ai_versions[0],
             }
             fulfill(route, ai_workflow, status=201)
         elif path == f"/workflows/{WORKFLOW_ID}" and request.method == "DELETE":
@@ -288,6 +302,81 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             ])
         elif path == "/integrations/connections" and request.method == "GET":
             fulfill(route, {"connections": integration_connections.copy(), "can_manage": True})
+        elif path == "/workflow/capabilities" and request.method == "GET":
+            fulfill(route, {
+                "manifest_version": "node-contracts-v1",
+                "catalog_available": True,
+                "nodes": [
+                    {
+                        "type": "trigger.manual",
+                        "title": "Manual Trigger",
+                        "provider": None,
+                        "operation": "manual",
+                        "input_ports": [],
+                        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+                        "required_output_ports": [],
+                        "required_fields": [],
+                        "connection_required": False,
+                        "ai_config_fields": [],
+                        "config_schema": {"label": {"type": "string", "required": False}},
+                        "connectable": False,
+                        "workflow_ready": True,
+                        "ai_eligible": True,
+                        "availability": "live",
+                    },
+                    {
+                        "type": "action.set",
+                        "title": "Edit Fields",
+                        "provider": None,
+                        "operation": "set_value",
+                        "input_ports": [{"name": "in", "data_type": "json", "max_connections": 1}],
+                        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+                        "required_output_ports": [],
+                        "required_fields": [],
+                        "connection_required": False,
+                        "ai_config_fields": ["value"],
+                        "config_schema": {"label": {"type": "string", "required": False}, "value": {"type": "json", "required": False}},
+                        "connectable": False,
+                        "workflow_ready": True,
+                        "ai_eligible": True,
+                        "availability": "live",
+                    },
+                    {
+                        "type": "action.slack.send_message",
+                        "title": "Send message",
+                        "provider": "slack",
+                        "operation": "send_message",
+                        "input_ports": [{"name": "in", "data_type": "json", "max_connections": 1}],
+                        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+                        "required_output_ports": [],
+                        "required_fields": ["channel", "text"],
+                        "connection_required": True,
+                        "ai_config_fields": ["text"],
+                        "config_schema": {"label": {"type": "string", "required": False}, "channel": {"type": "string", "required": True}, "text": {"type": "string", "required": True}},
+                        "connectable": True,
+                        "workflow_ready": True,
+                        "ai_eligible": True,
+                        "availability": "needs_connection",
+                    },
+                    {
+                        "type": "action.google_sheets.append_row",
+                        "title": "Append row",
+                        "provider": "google-sheet",
+                        "operation": "append_row",
+                        "input_ports": [{"name": "in", "data_type": "json", "max_connections": 1}],
+                        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+                        "required_output_ports": [],
+                        "required_fields": ["spreadsheet_id", "range", "values"],
+                        "connection_required": True,
+                        "ai_config_fields": ["values"],
+                        "config_schema": {"label": {"type": "string", "required": False}, "spreadsheet_id": {"type": "string", "required": True}, "range": {"type": "string", "required": True}, "values": {"type": "scalar_array", "required": True}},
+                        "connectable": True,
+                        "workflow_ready": False,
+                        "ai_eligible": False,
+                        "availability": "coming_soon",
+                    },
+                ],
+            })
         elif path == "/billing/status" and request.method == "GET":
             fulfill(route, {
                 "organization_id": "organization-test",
@@ -300,24 +389,88 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "live_checkout_enabled": False,
                 "checkout_disabled_reason": "Sandbox product IDs are not configured.",
             })
+        elif path == "/ai/public-status" and request.method == "GET":
+            fulfill(route, {"assistant_name": "Sturdy-v1", "available": True, "knowledge_version": "test-help-v1"})
+        elif path == "/ai/public-help" and request.method == "POST":
+            public_copilot_requests += 1
+            fulfill(route, {
+                "assistant_name": "Sturdy-v1",
+                "answer": "Sturdy helps teams design and review workflows.",
+                "sources": [{"id": "product_overview", "title": "What Sturdy does"}],
+                "suggested_route": {"key": "product", "path": "https://attacker.example", "label": "Unsafe label", "requires_auth": False},
+                "support_prefill": None,
+                "knowledge_version": "test-help-v1",
+            })
         elif path == "/ai/status" and request.method == "GET":
-            fulfill(route, {"available": ai_available, "operations": [{"type": "trigger.manual", "title": "Manual Trigger"}, {"type": "action.set", "title": "Edit Fields"}], "disclosure_required": True})
+            if ai_status_failures:
+                ai_status_failures -= 1
+                fulfill(route, {"detail": "Temporary status failure."}, status=503)
+            else:
+                fulfill(route, {"available": ai_available, "operations": [{"type": "trigger.manual", "title": "Manual Trigger"}, {"type": "action.set", "title": "Edit Fields"}], "disclosure_required": True})
         elif path == "/dashboard/execution-metrics" and request.method == "GET":
             fulfill(route, {"current_runs": 3, "previous_runs": 2, "current_succeeded": 2, "current_failed": 1, "previous_succeeded": 1, "previous_failed": 1})
         elif path == "/ai/workflow-drafts" and request.method == "POST":
             ai_draft_requests += 1
-            fulfill(route, {"message": "Review the suggested workflow before saving.", "drafts": [{
-                "name": "Lead handoff draft",
-                "summary": "Prepare a lead summary for review.",
-                "required_setup": [],
-                "definition": {
-                    "nodes": [
-                        {"id": "ai-trigger", "type": "trigger.manual", "config": {"label": "When I run this"}, "position_x": 120, "position_y": 150},
-                        {"id": "ai-action", "type": "action.set", "config": {"label": "Edit Fields", "value": "Lead handoff summary"}, "position_x": 440, "position_y": 150},
-                    ],
-                    "connections": [{"source": "ai-trigger", "target": "ai-action"}],
-                },
-            }]})
+            if ai_defer_next:
+                ai_defer_next = False
+                ai_pending_route = route
+                return
+            if ai_draft_failures:
+                ai_draft_failures -= 1
+                fulfill(route, {"detail": "AI drafting is temporarily unavailable. Please try again later."}, status=503)
+            elif ai_empty_draft_failures:
+                ai_empty_draft_failures -= 1
+                fulfill(route, {
+                    "state": "unsupported",
+                    "assistant_name": "Sturdy-v1",
+                    "message": "I can’t add that requested step because it isn’t available yet.",
+                    "unsupported_steps": [{"app": "Gmail", "operation": "New email trigger", "reason": "Automatic app triggers are not available yet."}],
+                    "auto_saved": False,
+                    "auto_executed": False,
+                })
+            else:
+                fulfill(route, {
+                    "state": "ready",
+                    "assistant_name": "Sturdy-v1",
+                    "message": "Review the complete workflow graph before saving.",
+                    "name": "Fixed value workflow",
+                    "summary": "Set two fixed values when manually run.",
+                    "definition": {
+                        "nodes": [
+                            {"id": "ai-action-two", "type": "action.set", "config": {"label": "Second fixed value", "value": "Follow-up"}, "position_x": 430, "position_y": 280},
+                            {"id": "ai-trigger", "type": "trigger.manual", "config": {"label": "When I run this"}, "position_x": 100, "position_y": 180},
+                            {"id": "ai-action-one", "type": "action.set", "config": {"label": "First fixed value", "value": "Review"}, "position_x": 430, "position_y": 100},
+                        ],
+                        "connections": [
+                            {"source": "ai-trigger", "target": "ai-action-one", "source_handle": "out", "target_handle": "in"},
+                            {"source": "ai-trigger", "target": "ai-action-two", "source_handle": "out", "target_handle": "in"},
+                        ],
+                    },
+                    "node_setup_notices": [],
+                    "auto_saved": False,
+                    "auto_executed": False,
+                })
+        elif path == "/ai/workspace-help" and request.method == "POST":
+            ai_copilot_requests += 1
+            prompt = request.post_data_json["prompt"].lower()
+            if "support" in prompt:
+                fulfill(route, {
+                    "assistant_name": "Sturdy-v1",
+                    "answer": "You can prepare a support request and review it before submitting.",
+                    "sources": [{"id": "workspace_support", "title": "Support requests"}],
+                    "suggested_route": {"key": "support", "path": "https://attacker.example", "label": "Support", "requires_auth": True},
+                    "support_prefill": {"subject": "Workflow run issue", "message": "My manual run did not finish."},
+                    "knowledge_version": "test-help-v1",
+                })
+            else:
+                fulfill(route, {
+                    "assistant_name": "Sturdy-v1",
+                    "answer": "Save a version before running the workflow. Edit Fields emits a fixed value.",
+                    "sources": [{"id": "workflow_builder", "title": "Build and save workflows"}],
+                    "suggested_route": {"key": "workflow_builder", "path": "https://attacker.example", "label": "Unsafe label", "requires_auth": False},
+                    "support_prefill": None,
+                    "knowledge_version": "test-help-v1",
+                })
         elif path == "/support/tickets" and request.method == "GET":
             fulfill(route, {
                 "tickets": [support_ticket] if support_ticket else [],
@@ -327,6 +480,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 "email_delivery_configured": False,
             })
         elif path == "/support/tickets" and request.method == "POST":
+            support_ticket_posts += 1
             payload = request.post_data_json
             support_ticket = {
                 "id": "support-ticket-1",
@@ -410,8 +564,19 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             fulfill(route, {"id": current_version_id, "version_number": versions[0]["version_number"]}, status=201)
         elif path == "/workflows/ai-draft-workflow" and request.method == "GET":
             fulfill(route, ai_workflow or {}, status=200 if ai_workflow else 404)
+        elif path == "/workflows/ai-draft-workflow" and request.method == "PATCH":
+            if ai_workflow:
+                ai_workflow["name"] = request.post_data_json.get("name", ai_workflow["name"])
+            fulfill(route, ai_workflow or {}, status=200 if ai_workflow else 404)
         elif path == "/workflows/ai-draft-workflow/versions" and request.method == "GET":
-            fulfill(route, [{"id": "ai-version-1", "version_number": 1, "created_at": CREATED_AT, "definition": {"nodes": [], "connections": []}}])
+            fulfill(route, ai_versions)
+        elif path == "/workflows/ai-draft-workflow/versions" and request.method == "POST":
+            ai_stored_definition = request.post_data_json
+            ai_version_id = f"ai-version-{len(ai_versions) + 1}"
+            ai_versions.insert(0, {"id": ai_version_id, "version_number": len(ai_versions) + 1, "created_at": CREATED_AT, "definition": ai_stored_definition})
+            ai_workflow["current_version_id"] = ai_version_id
+            ai_workflow["current_version"] = ai_versions[0]
+            fulfill(route, {"id": ai_version_id, "version_number": ai_versions[0]["version_number"]}, status=201)
         elif path == f"/workflows/{WORKFLOW_ID}/execute" and request.method == "POST":
             execution_requests += 1
             fulfill(route, {"id": EXECUTION_ID, "status": "queued"}, status=202)
@@ -514,6 +679,18 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
         page.on("requestfailed", lambda request: failed_requests.append(f"{request.method} {request.url}: {request.failure}"))
         page.on("response", capture_failed_response)
+
+        page.goto(base_url.rstrip("/"), wait_until="domcontentloaded", timeout=60000)
+        page.get_by_role("button", name="Ask Sturdy").click()
+        page.get_by_role("textbox", name="Ask about Sturdy").fill("What does Sturdy do?")
+        page.get_by_role("checkbox", name=re.compile("external AI service")).check()
+        page.get_by_role("button", name="Ask Sturdy").click()
+        page.get_by_text("Sturdy helps teams design and review workflows.", exact=True).wait_for(timeout=10000)
+        assert public_copilot_requests == 1
+        page.get_by_role("link", name="Open Product").click()
+        page.wait_for_url(re.compile(r"/product$"), timeout=10000)
+        assert "attacker.example" not in page.url, "Public assistant navigation must remain on an allowlisted route."
+
         page.goto(f"{base_url.rstrip('/')}/login?next=%2Fworkflows%2F{WORKFLOW_ID}", wait_until="commit", timeout=60000)
         try:
             page.get_by_role("textbox", name="Email address").wait_for(timeout=10000)
@@ -586,28 +763,10 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         linear_card = apps_group.locator(".catalog-item").filter(has_text="Linear")
         assert linear_card.evaluate("element => element.tagName") == "BUTTON", "Adding a connection-only app must stay in the editor instead of navigating to Integrations."
         editor_url = page.url
-        canvas = page.locator(".editor-canvas")
-        linear_card.scroll_into_view_if_needed()
-        assert "Linear" in linear_card.inner_text()
-        linear_bounds = linear_card.bounding_box()
-        assert linear_bounds is not None
-        canvas_drop_point = page.evaluate("""() => {
-          const bounds = document.querySelector('.editor-canvas').getBoundingClientRect();
-          const left = Math.max(bounds.left, 0);
-          const top = Math.max(bounds.top, 0);
-          const right = Math.min(bounds.right, window.innerWidth);
-          const bottom = Math.min(bounds.bottom, window.innerHeight);
-          return { x: left + (right - left) / 2, y: top + (bottom - top) / 2 };
-        }""")
-        page.mouse.move(linear_bounds["x"] + linear_bounds["width"] / 2, linear_bounds["y"] + linear_bounds["height"] / 2)
-        page.mouse.down()
-        page.mouse.move(linear_bounds["x"] + linear_bounds["width"] / 2 + 8, linear_bounds["y"] + linear_bounds["height"] / 2 + 8, steps=4)
-        page.mouse.move(canvas_drop_point["x"], canvas_drop_point["y"], steps=12)
-        page.mouse.up()
-        page.locator(".editor-node").filter(has_text="Linear").wait_for(timeout=5000)
+        assert linear_card.is_disabled(), "A configured app without a registered Sturdy operation must not become a placeholder workflow node."
+        linear_card.get_by_text("Coming soon", exact=True).wait_for()
         assert page.url == editor_url, "Adding an app node must not navigate away from the workflow editor."
-        page.locator(".editor-node").filter(has_text="Linear").get_by_text("Needs connection", exact=True).wait_for()
-        page.get_by_role("button", name="Delete node").click()
+        assert page.locator(".editor-node").filter(has_text="Linear").count() == 0
         page.get_by_role("textbox", name="Search nodes").fill("Slack")
         slack_action = apps_group.locator(".catalog-item").filter(has_text="Send a message")
         slack_action.click()
@@ -645,11 +804,10 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_text("Showing close matches for Calendar").wait_for()
         assert page.locator(".catalog-item").filter(has_text="Schedule").count() == 1, "A common calendar typo should find Schedule."
         page.get_by_role("textbox", name="Search nodes").fill("")
-        ai_group.locator(".catalog-item").filter(has_text="AI Node").click()
-        page.get_by_role("combobox", name="AI provider").select_option("anthropic")
-        page.get_by_role("textbox", name="Model ID").fill("claude-test-model")
-        assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "The draft AI node must remain non-runnable until its adapter is implemented."
-        page.get_by_role("button", name="Delete node").click()
+        ai_node = ai_group.locator(".catalog-item").filter(has_text="AI Node")
+        assert ai_node.is_disabled(), "An AI node without a registered handler must remain visible but not be insertable."
+        ai_node.get_by_text("Coming soon", exact=True).wait_for()
+        assert page.locator(".editor-node").filter(has_text="AI Node").count() == 0
         provider_action = apps_group.locator(".catalog-item").filter(has_text="Send a message")
         try:
             provider_action.wait_for(timeout=10000)
@@ -816,6 +974,13 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_role("heading", name="Your automations, at a glance.").wait_for()
         page.get_by_role("link", name=re.compile("Build with AI")).click()
         page.get_by_role("heading", name="What should your workflow take care of?").wait_for()
+        page.get_by_role("heading", name="Steps available to draft").wait_for()
+        page.get_by_text("Edit Fields", exact=True).wait_for()
+        page.get_by_role("button", name=re.compile('set the value to "Ready for review"')).wait_for()
+        assert page.get_by_role("button", name=re.compile("Summarize customer notes")).count() == 0, "AI examples must not promise transformations that Sturdy cannot run."
+        page.get_by_text("We couldn’t check AI availability.", exact=True).wait_for()
+        page.get_by_role("button", name="Check again").click()
+        page.get_by_text("AI drafting isn’t available right now.", exact=True).wait_for()
         page.get_by_role("textbox", name="Describe the workflow you want to build").fill("Prepare a clean lead handoff")
         page.get_by_role("checkbox", name=re.compile("external AI service")).check()
         assert page.get_by_role("button", name=re.compile("Build workflow")).is_disabled(), "The composer must respect the disabled server-side AI gate."
@@ -825,17 +990,77 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.set_viewport_size({"width": 1440, "height": 1000})
 
         ai_available = True
+        ai_workflow = None
+        ai_versions = []
+        ai_shell_posts = workflow_creation_requests
+        executions_before_ai = execution_requests
         page.goto(f"{base_url.rstrip('/')}/workflows/new/ai", wait_until="domcontentloaded", timeout=60000)
-        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("Prepare a clean lead handoff")
+        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("When I run this workflow, set these two fixed values: Review and Follow-up.")
         page.get_by_role("checkbox", name=re.compile("external AI service")).check()
+        page.get_by_role("button", name=re.compile("Build workflow")).click()
+        page.get_by_text("AI drafting is temporarily unavailable. Please try again later.", exact=True).wait_for(timeout=10000)
+        assert workflow_creation_requests == ai_shell_posts and ai_workflow is None, "A transient AI failure must not create an empty workflow."
+        page.get_by_role("button", name="Build workflow").click()
+        page.get_by_text("I can’t add that requested step because it isn’t available yet.", exact=True).wait_for(timeout=10000)
+        assert page.get_by_text("No workflow was created", exact=True).is_visible()
+        assert workflow_creation_requests == ai_shell_posts and ai_workflow is None, "An unsupported request must not create a partial workflow."
+        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("When I run this workflow, set two fixed values: Review and Follow-up.")
         page.get_by_role("button", name=re.compile("Build workflow")).click()
         page.get_by_role("textbox", name="Workflow name").wait_for()
         page.locator(".editor-node-ai-building").wait_for(timeout=10000)
         page.get_by_text("Draft ready for review", exact=True).wait_for(timeout=10000)
-        assert page.locator(".editor-node").count() == 2, "The AI draft should appear as sequential editable canvas nodes."
-        assert ai_draft_requests == 1, "A single constrained draft request should reach the server."
+        assert page.locator(".editor-node").count() == 3, "The complete AI graph should appear as editable canvas nodes."
+        assert page.locator(".editor-node").filter(has_text="When I run this").count() == 1
+        assert page.locator(".editor-node").filter(has_text="First fixed value").count() == 1
+        assert page.locator(".editor-node").filter(has_text="Second fixed value").count() == 1
+        assert page.locator(".workflow-connection").count() == 2, "Both declared graph edges should render on the canvas."
+        assert page.locator(".ai-canvas-progress").get_by_role("button", name="Save version").is_enabled()
+        assert ai_draft_requests == 3, "Transient failures and unsupported requests should be recoverable without relaxing validation."
         assert not page.get_by_role("button", name="▶ Run saved version").is_enabled(), "An AI-generated unsaved draft must not run."
         assert not any(path == "POST /workflows/ai-draft-workflow/versions" for path in mocked_api_requests), "The AI draft must not be saved automatically."
+        assert execution_requests == executions_before_ai, "Building a workflow must never queue an execution."
+
+        page.locator(".ai-canvas-progress").get_by_role("button", name="Save version").click()
+        page.get_by_text("Version 2", exact=True).wait_for(timeout=10000)
+        assert any(path == "POST /workflows/ai-draft-workflow/versions" for path in mocked_api_requests), "Saving is a separate explicit user action."
+        assert execution_requests == executions_before_ai, "Saving the generated graph must not run it."
+
+        ai_defer_next = True
+        page.goto(f"{base_url.rstrip('/')}/workflows/new/ai", wait_until="domcontentloaded", timeout=60000)
+        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("Create another draft")
+        page.get_by_role("checkbox", name=re.compile("external AI service")).check()
+        page.get_by_role("button", name=re.compile("Build workflow")).click()
+        page.get_by_role("button", name="Cancel draft").wait_for(timeout=10000)
+        assert workflow_creation_requests == ai_shell_posts + 1
+        page.get_by_role("button", name="Cancel draft").click()
+        page.get_by_role("button", name="Build workflow").wait_for(timeout=10000)
+        assert workflow_creation_requests == ai_shell_posts + 1, "Canceling before the graph is ready must not create an empty workflow."
+        if ai_pending_route:
+            try:
+                ai_pending_route.abort()  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            ai_pending_route = None
+
+        page.get_by_role("button", name="Sturdy assistant").click()
+        page.get_by_role("textbox", name="Ask about Sturdy").fill("How do I build and save a workflow?")
+        page.get_by_role("checkbox", name=re.compile("limited workspace app availability")).check()
+        page.get_by_role("button", name="Ask Sturdy").click()
+        page.get_by_text("Save a version before running the workflow.", exact=False).wait_for(timeout=10000)
+        assert ai_copilot_requests == 1
+        page.get_by_role("link", name="Open Workflow builder").click()
+        page.wait_for_url(re.compile(r"/workflows/new/ai$"), timeout=10000)
+        assert "attacker.example" not in page.url, "Route navigation must use the client allowlist, not the model-provided path."
+
+        page.get_by_role("textbox", name="Ask about Sturdy").fill("I need support with a failed run.")
+        page.get_by_role("button", name="Ask Sturdy").click()
+        page.get_by_role("button", name="Review a support request").wait_for(timeout=10000)
+        posts_before_prefill = support_ticket_posts
+        page.get_by_role("button", name="Review a support request").click()
+        page.wait_for_url(re.compile(r"/support$"), timeout=10000)
+        assert page.get_by_role("textbox", name="Subject").input_value() == "Workflow run issue"
+        assert page.get_by_role("textbox", name="Details").input_value() == "My manual run did not finish."
+        assert support_ticket_posts == posts_before_prefill, "Preparing a support request must not submit it."
 
         page.goto(f"{base_url.rstrip('/')}/settings", wait_until="domcontentloaded", timeout=60000)
         try:

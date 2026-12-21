@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 
 import { Brand } from "@/components/site-chrome";
+import { ProductCopilot } from "@/components/product-copilot";
 
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
@@ -26,6 +27,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
         </aside>
         <section className="auth-panel">{children}</section>
       </div>
+      <ProductCopilot surface="public" />
     </main>
   );
 }

@@ -76,6 +76,31 @@ export default function SupportPage() {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
+    let prefill: unknown = null;
+    try {
+      const saved = sessionStorage.getItem("sturdy:copilot-support-prefill");
+      if (saved) {
+        sessionStorage.removeItem("sturdy:copilot-support-prefill");
+        prefill = JSON.parse(saved);
+      }
+    } catch {
+      return;
+    }
+    if (!prefill || typeof prefill !== "object") return;
+    const request = prefill as { subject?: unknown; message?: unknown };
+    if (typeof request.subject === "string" && typeof request.message === "string") {
+      const subject = request.subject.slice(0, 160);
+      const message = request.message.slice(0, 10000);
+      const timer = window.setTimeout(() => {
+        setSubject(subject);
+        setNewTicketMessage(message);
+        setNotice("Review this prepared request and submit it when you’re ready.");
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!accessToken) return;
     let active = true;
     apiRequest<Workspace[]>("/workspaces", accessToken)

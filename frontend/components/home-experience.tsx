@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { Brand, BrandMark, SiteFooter } from "@/components/site-chrome";
+import { ProductCopilot } from "@/components/product-copilot";
 
 type WorkflowStep = { id: string; x: number; y: number };
 
@@ -534,6 +535,7 @@ export function HomeExperience() {
       <UseCases />
       <PlatformStory />
       <SiteFooter />
+      <ProductCopilot surface="public" />
     </main>
   );
 }

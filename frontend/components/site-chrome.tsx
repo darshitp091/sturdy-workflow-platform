@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { ProductCopilot } from "@/components/product-copilot";
+
 export function BrandMark({ className = "" }: { className?: string }) {
   return (
     <span className={`brand-symbol ${className}`.trim()} aria-hidden="true">
@@ -36,6 +38,7 @@ export function SiteHeader() {
         <Link href="/login">Sign in</Link>
         <Link className="button button-small" href="/signup">Start building</Link>
       </div>
+      <ProductCopilot surface="public" />
     </header>
   );
 }

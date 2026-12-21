@@ -623,12 +623,15 @@ body {
 .app-frame-editor .ai-canvas-setup { display: grid; flex: 1 1 100%; gap: 7px; padding: 9px 11px; border: 1px solid #d7e5d8; border-radius: 9px; background: #fff; color: #345b3e; }
 .app-frame-editor .ai-canvas-setup strong { font-size: 8px; }
 .app-frame-editor .ai-canvas-setup ul { display: grid; gap: 4px; margin: 0; padding-left: 15px; color: #4f6655; font-size: 8px; line-height: 1.45; }
+.app-frame-editor .ai-canvas-setup li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.app-frame-editor .ai-canvas-setup li > span { flex: 1 1 220px; }
 .app-frame-editor .ai-canvas-setup p { margin: 0; color: #65796a; font-size: 8px; line-height: 1.45; }
 .app-frame-editor .ai-canvas-setup button { justify-self: start; }
 .app-frame-editor .ai-progress-complete { border-color: #c6e2cc; background: #f2faf3; color: #24744a; }
 .app-frame-editor .ai-progress-complete .ai-canvas-progress-mark { background: #dcefe0; color: #24744a; }
 .app-frame-editor .ai-progress-error { border-color: #eadfc9; background: #fff8e9; color: #79500d; }
 .app-frame-editor .ai-progress-error .ai-canvas-progress-mark { background: #fff0cc; color: #79500d; }
+.app-frame-editor .ai-canvas-error-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .app-frame-editor .editor-layout.is-ai-building .canvas-stage,
 .app-frame-editor .editor-layout.is-ai-building .builder-panel { pointer-events: none; opacity: .76; }
 .app-frame-editor .editor-layout.is-ai-building .builder-panel { filter: grayscale(.18); }

@@ -49,6 +49,38 @@ export type ProviderCatalogEntry = {
   runnable_operations: { type: string; title: string }[];
 };
 
+export type WorkflowNodePort = {
+  name: string;
+  data_type: string;
+  min_connections?: number;
+  max_connections: number | null;
+  required?: boolean;
+};
+
+export type WorkflowNodeCapability = {
+  type: string;
+  title: string;
+  provider: string | null;
+  operation: string;
+  input_ports: WorkflowNodePort[];
+  output_ports: WorkflowNodePort[];
+  required_output_ports: string[];
+  required_fields: string[];
+  connection_required: boolean;
+  ai_config_fields: string[];
+  config_schema: Record<string, { type: string; required: boolean; max_length?: number; max_items?: number }>;
+  connectable: boolean;
+  workflow_ready: boolean;
+  ai_eligible: boolean;
+  availability: "live" | "needs_connection" | "coming_soon";
+};
+
+export type WorkflowCapabilities = {
+  manifest_version: string;
+  catalog_available: boolean;
+  nodes: WorkflowNodeCapability[];
+};
+
 export type Organization = {
   id: string;
   name: string;
@@ -84,19 +116,69 @@ export type SturdyAIStatus = {
   operations: { type: string; title: string }[];
 };
 
-export type WorkflowDraft = {
+export type WorkflowNodeSetupNotice = {
+  node_id: string;
+  status: "needs_connection" | "needs_setup";
+  message: string;
+};
+
+export type WorkflowDraftReady = {
+  state: "ready";
+  assistant_name: string;
+  message: string;
   name: string;
   summary: string;
   definition: WorkflowDefinition;
-  required_setup: string[];
-};
-
-export type WorkflowDraftResponse = {
-  assistant_name: string;
-  message: string;
-  drafts: WorkflowDraft[];
+  node_setup_notices: WorkflowNodeSetupNotice[];
   auto_saved: false;
   auto_executed: false;
+};
+
+export type WorkflowNeedsClarification = {
+  state: "needs_clarification";
+  assistant_name: string;
+  message: string;
+  questions: string[];
+  auto_saved: false;
+  auto_executed: false;
+};
+
+export type WorkflowUnsupportedStep = {
+  app: string;
+  operation: string;
+  reason: string;
+};
+
+export type WorkflowUnsupported = {
+  state: "unsupported";
+  assistant_name: string;
+  message: string;
+  unsupported_steps: WorkflowUnsupportedStep[];
+  auto_saved: false;
+  auto_executed: false;
+};
+
+export type WorkflowDraftResponse = WorkflowDraftReady | WorkflowNeedsClarification | WorkflowUnsupported;
+
+export type WorkflowDraftHandoff = {
+  workspace_id: string;
+  disclosure_accepted: true;
+  result: WorkflowDraftReady;
+};
+
+export type ProductCopilotStatus = {
+  assistant_name: string;
+  available: boolean;
+  knowledge_version: string;
+};
+
+export type ProductCopilotResponse = {
+  assistant_name: string;
+  answer: string;
+  sources: { id: string; title: string }[];
+  suggested_route: { key: string; path: string; label: string; requires_auth: boolean } | null;
+  support_prefill: { subject: string; message: string } | null;
+  knowledge_version: string;
 };
 
 export type Execution = {
@@ -147,14 +229,14 @@ function safeErrorMessage(detail: unknown, status: number): string {
 
 export async function apiRequest<T>(
   path: string,
-  accessToken: string,
+  accessToken?: string | null,
   init: RequestInit = {},
 ): Promise<T> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
     cache: "no-store",
     headers: {
-      Authorization: `Bearer ${accessToken}`,
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       "Content-Type": "application/json",
       ...init.headers,
     },
