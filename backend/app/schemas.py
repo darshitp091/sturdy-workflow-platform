@@ -1,8 +1,10 @@
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Union
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.capabilities import validate_workflow_graph
 
 FORBIDDEN_CREDENTIAL_KEYS = {
     "api_key",
@@ -15,6 +17,10 @@ FORBIDDEN_CREDENTIAL_KEYS = {
     "token",
     "authorization",
 }
+SENSITIVE_VALUE_PATTERNS = (
+    re.compile(r"\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret|token|authorization)\s*[:=]\s*[^\s,;]{8,}", re.IGNORECASE),
+    re.compile(r"\b(?:sk-(?:ar-v1-)?[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{15,}|gh[pousr]_[A-Za-z0-9]{20,}|pdl_(?:sdbx_)?[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,})\b"),
+)
 
 
 class WorkflowNode(BaseModel):
@@ -50,8 +56,9 @@ class WorkflowDefinition(BaseModel):
         if any(edge.source not in node_ids or edge.target not in node_ids for edge in self.connections):
             raise ValueError("Every connection must reference an existing node.")
         for node in self.nodes:
-            if _has_secret_key(node.config):
+            if _has_secret_key(node.config) or _has_secret_value(node.config):
                 raise ValueError("Store credentials in an integration connection, not node configuration.")
+        validate_workflow_graph(self.nodes, self.connections)
         if len(self.model_dump_json()) > 64 * 1024:
             raise ValueError("Workflow definitions must be smaller than 64 KiB.")
         return self
@@ -68,6 +75,16 @@ def _has_secret_key(value: Any) -> bool:
         )
     if isinstance(value, list):
         return any(_has_secret_key(item) for item in value)
+    return False
+
+
+def _has_secret_value(value: Any) -> bool:
+    if isinstance(value, str):
+        return any(pattern.search(value) for pattern in SENSITIVE_VALUE_PATTERNS)
+    if isinstance(value, dict):
+        return any(_has_secret_value(nested) for nested in value.values())
+    if isinstance(value, list):
+        return any(_has_secret_value(item) for item in value)
     return False
 
 
@@ -211,6 +228,160 @@ class AIWorkflowDraftRequest(BaseModel):
                 raise ValueError("Describe the automation you want to draft.")
             return normalized
         return value
+
+
+class AIWorkflowGraphNodeProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")
+    type: str = Field(min_length=1, max_length=120)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class AIWorkflowGraphConnectionProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")
+    target: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")
+    source_handle: str = Field(min_length=1, max_length=120)
+    target_handle: str = Field(min_length=1, max_length=120)
+
+
+class AIWorkflowReadyProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["ready"]
+    message: str = Field(default="", max_length=1200)
+    name: str = Field(min_length=1, max_length=160)
+    summary: str = Field(default="", max_length=1000)
+    nodes: list[AIWorkflowGraphNodeProposal] = Field(min_length=1, max_length=100)
+    connections: list[AIWorkflowGraphConnectionProposal] = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def unique_node_keys(self) -> "AIWorkflowReadyProposal":
+        keys = [node.key for node in self.nodes]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Node keys must be unique.")
+        return self
+
+
+class AIWorkflowClarificationProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["needs_clarification"]
+    message: str = Field(min_length=1, max_length=1200)
+    questions: list[str] = Field(min_length=1, max_length=3)
+
+
+class AIWorkflowUnsupportedStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    app: str = Field(min_length=1, max_length=120)
+    operation: str = Field(min_length=1, max_length=160)
+    reason: str = Field(min_length=1, max_length=300)
+
+
+class AIWorkflowUnsupportedProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["unsupported"]
+    message: str = Field(min_length=1, max_length=1200)
+    unsupported_steps: list[AIWorkflowUnsupportedStep] = Field(min_length=1, max_length=10)
+
+
+class AIWorkflowNodeSetupNotice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    node_id: UUID
+    status: Literal["needs_connection", "needs_setup"]
+    message: str = Field(min_length=1, max_length=500)
+
+
+class AIWorkflowReadyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["ready"]
+    assistant_name: str
+    message: str = Field(min_length=1, max_length=1200)
+    name: str = Field(min_length=1, max_length=160)
+    summary: str = Field(max_length=1000)
+    definition: WorkflowDefinition
+    node_setup_notices: list[AIWorkflowNodeSetupNotice] = Field(max_length=100)
+    auto_saved: Literal[False]
+    auto_executed: Literal[False]
+
+
+class AIWorkflowClarificationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["needs_clarification"]
+    assistant_name: str
+    message: str = Field(min_length=1, max_length=1200)
+    questions: list[str] = Field(min_length=1, max_length=3)
+    auto_saved: Literal[False]
+    auto_executed: Literal[False]
+
+
+class AIWorkflowUnsupportedResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["unsupported"]
+    assistant_name: str
+    message: str = Field(min_length=1, max_length=1200)
+    unsupported_steps: list[AIWorkflowUnsupportedStep] = Field(min_length=1, max_length=10)
+    auto_saved: Literal[False]
+    auto_executed: Literal[False]
+
+
+AIWorkflowDraftResponse = Annotated[
+    Union[AIWorkflowReadyResponse, AIWorkflowClarificationResponse, AIWorkflowUnsupportedResponse],
+    Field(discriminator="state"),
+]
+
+
+class ProductCopilotRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(min_length=1, max_length=1500)
+    ai_disclosure_accepted: bool
+
+
+class WorkspaceCopilotRequest(ProductCopilotRequest):
+    workspace_id: UUID
+
+
+class ProductCopilotSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=160)
+
+
+class ProductCopilotRoute(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=80)
+    path: str = Field(min_length=1, max_length=200)
+    label: str = Field(min_length=1, max_length=120)
+    requires_auth: bool
+
+
+class ProductCopilotSupportPrefill(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str = Field(min_length=1, max_length=160)
+    message: str = Field(min_length=1, max_length=3000)
+
+
+class ProductCopilotResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    assistant_name: str
+    answer: str = Field(min_length=1, max_length=1800)
+    sources: list[ProductCopilotSource] = Field(max_length=3)
+    suggested_route: ProductCopilotRoute | None = None
+    support_prefill: ProductCopilotSupportPrefill | None = None
+    knowledge_version: str = Field(min_length=1, max_length=40)
 
 
 class SupportAIDraftReviewRequest(BaseModel):

@@ -337,9 +337,22 @@
 .ai-composer-consent input { flex: 0 0 auto; margin: 1px 0 0; accent-color: #315bd5; }
 .ai-composer-submit { display: flex; width: 100%; min-height: 42px; align-items: center; justify-content: center; gap: 9px; margin-top: 2px; }
 .ai-composer-submit:disabled { cursor: not-allowed; opacity: .58; }
+.ai-composer-cancel { justify-self: start; }
 .ai-composer-unavailable { display: grid; gap: 4px; padding: 10px; border: 1px solid #eadfc9; border-radius: 9px; background: #fff8e9; color: #79500d; font-size: 8px; }
 .ai-composer-unavailable span { color: #846b3c; }
 .ai-composer-unavailable a { width: fit-content; margin-top: 2px; color: #3156c6; font-weight: 680; }
+.ai-composer-unavailable button { width: fit-content; justify-self: start; padding: 4px 8px; border: 1px solid #d5c9a7; border-radius: 6px; background: #fff; color: #79500d; font-size: inherit; font-weight: 680; }
+.ai-composer-result { display: grid; gap: 7px; padding: 11px; border: 1px solid #d5dfed; border-radius: 9px; background: #f8faff; color: #344765; font-size: 9px; line-height: 1.5; }
+.ai-composer-result > strong { color: #253b63; font-size: 10px; }
+.ai-composer-result p { margin: 0; color: #60718b; }
+.ai-composer-result ul { display: grid; gap: 6px; margin: 0; padding-left: 16px; color: #586b84; }
+.ai-composer-result li { display: grid; gap: 2px; }
+.ai-composer-result li span { color: #718098; }
+.ai-composer-result > label { color: #344765; font-size: 9px; font-weight: 700; }
+.ai-composer-result textarea { min-height: 72px; }
+.ai-composer-clarification { border-color: #e8d7a7; background: #fffaf0; }
+.ai-composer-unsupported { border-color: #e8c5bd; background: #fff7f4; }
+.ai-composer-unsupported > a { width: fit-content; color: #3156c6; font-size: 8px; font-weight: 680; }
 .ai-composer-aside { display: grid; gap: 13px; }
 .ai-composer-canvas-preview { position: relative; display: grid; min-height: 260px; align-content: center; justify-items: center; gap: 13px; overflow: hidden; border: 1px solid #d7e0ef; border-radius: 14px; background: #edf2fb; }
 .ai-preview-grid { position: absolute; inset: 0; opacity: .6; background-image: radial-gradient(#bdcbe2 .7px, transparent .7px); background-size: 14px 14px; }
@@ -361,6 +374,41 @@
 .ai-composer-app-capabilities li > small { grid-column: 1 / -1; color: #8793a6; font-size: 7px; }
 .ai-composer-app-consent { padding-top: 8px; border-top: 1px solid #e8edf5; }
 .ai-composer-disclosure { margin: 0; color: #8793a6; font-size: 7px; line-height: 1.55; }
+
+.product-copilot { position: fixed; right: 20px; bottom: 20px; z-index: 9000; display: grid; justify-items: end; gap: 10px; font-family: var(--font-sans, Arial), sans-serif; }
+.product-copilot-launcher { display: flex; min-height: 44px; align-items: center; gap: 8px; padding: 0 14px 0 9px; border: 1px solid #193cbd; border-radius: 999px; background: #254fd4; box-shadow: 0 8px 26px rgb(26 55 130 / 24%); color: #fff; cursor: pointer; font: inherit; font-size: 10px; font-weight: 720; }
+.product-copilot-launcher:hover { background: #193fb8; }
+.product-copilot-launcher-mark { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 50%; background: rgb(255 255 255 / 17%); font-size: 14px; }
+.product-copilot-panel { display: grid; width: min(390px, calc(100vw - 32px)); height: min(590px, calc(100dvh - 92px)); grid-template-rows: auto minmax(80px, 1fr) auto; overflow: hidden; border: 1px solid #d5deed; border-radius: 16px; background: #fff; box-shadow: 0 20px 60px rgb(21 42 79 / 25%); color: #263b5c; }
+.product-copilot-heading { display: flex; min-height: 61px; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 13px; border-bottom: 1px solid #e9edf4; }
+.product-copilot-heading > div { display: flex; align-items: center; gap: 9px; }
+.product-copilot-heading > div > span:last-child { display: grid; gap: 2px; }
+.product-copilot-heading strong { color: #223b67; font-size: 11px; }
+.product-copilot-heading small { color: #8390a5; font-size: 8px; }
+.product-copilot-mark { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 10px; background: #e9eeff; color: #3156c6; font-size: 16px; }
+.product-copilot-close { width: 30px; height: 30px; border: 1px solid #e5eaf2; border-radius: 8px; background: #fff; color: #748198; cursor: pointer; font-size: 19px; line-height: 1; }
+.product-copilot-content { display: grid; align-content: start; gap: 10px; overflow: auto; padding: 12px 13px; }
+.product-copilot-welcome,
+.product-copilot-state,
+.product-copilot-error { margin: 0; color: #65748b; font-size: 9px; line-height: 1.6; }
+.product-copilot-state a { color: #3156c6; font-weight: 680; }
+.product-copilot-error { padding: 8px; border: 1px solid #e8c5bd; border-radius: 8px; background: #fff7f4; color: #89483b; }
+.product-copilot-answer { display: grid; gap: 10px; padding: 10px; border: 1px solid #e2e8f1; border-radius: 10px; background: #fbfcff; }
+.product-copilot-answer > p { margin: 0; color: #334866; font-size: 9px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.product-copilot-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.product-copilot-sources > span:first-child { width: 100%; color: #8793a6; font-size: 7px; font-weight: 700; text-transform: uppercase; }
+.product-copilot-source { padding: 4px 6px; border: 1px solid #e2e8f1; border-radius: 999px; background: #fff; color: #75839a; font-size: 7px; }
+.product-copilot-route { display: flex; width: fit-content; min-height: 29px; align-items: center; gap: 8px; padding: 0 9px; border: 1px solid #cfdbf6; border-radius: 7px; background: #f5f8ff; color: #3156c6; cursor: pointer; font: inherit; font-size: 8px; font-weight: 700; text-decoration: none; }
+.product-copilot-route:hover { border-color: #9fb5ee; background: #edf2ff; }
+.product-copilot-form { display: grid; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid #e9edf4; background: #fff; }
+.product-copilot-form textarea { width: 100%; min-height: 64px; resize: vertical; padding: 9px; border: 1px solid #d6deea; border-radius: 8px; background: #fbfcff; color: #2e4262; font: inherit; font-size: 9px; line-height: 1.5; }
+.product-copilot-form textarea:focus { border-color: #5578da; outline: 0; box-shadow: 0 0 0 3px rgb(49 91 213 / 12%); }
+.product-copilot-disclosure { display: flex; align-items: flex-start; gap: 6px; color: #7a879a; font-size: 7px; line-height: 1.45; }
+.product-copilot-disclosure input { flex: 0 0 auto; margin: 1px 0 0; accent-color: #315bd5; }
+.product-copilot-form-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.product-copilot-form-footer > a { color: #77869d; font-size: 7px; text-decoration: underline; }
+.product-copilot-form-footer > button { display: flex; min-height: 32px; align-items: center; gap: 7px; padding: 0 10px; border: 0; border-radius: 7px; background: #254fd4; color: #fff; cursor: pointer; font: inherit; font-size: 8px; font-weight: 700; }
+.product-copilot-form-footer > button:disabled { cursor: not-allowed; opacity: .5; }
 
 @media (max-width: 880px) {
   .workspace-search-label { display: none; }
@@ -384,6 +432,9 @@
 }
 
 @media (max-width: 640px) {
+  .product-copilot { right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .product-copilot-panel { width: calc(100vw - 20px); height: min(560px, calc(100dvh - 78px)); border-radius: 13px; }
+  .product-copilot-launcher { min-height: 42px; padding-right: 11px; font-size: 9px; }
   .app-topbar { height: 56px; padding-inline: 10px; }
   .topbar-tools { gap: 6px; }
   .breadcrumb { min-width: 0; gap: 5px; font-size: 9px; }

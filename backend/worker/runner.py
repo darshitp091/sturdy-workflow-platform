@@ -19,13 +19,75 @@ PROVIDER_OPERATIONS = {
         "provider": "google-sheet",
         "operation": "append_row",
         "title": "Append row",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "spreadsheet_id", "range", "values"],
+        "ai_config_fields": ["values"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "spreadsheet_id": {"type": "string", "required": True, "max_length": 200},
+            "range": {"type": "string", "required": True, "max_length": 200},
+            "values": {"type": "scalar_array", "required": True, "max_items": 100},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
     },
     "action.slack.send_message": {
         "provider": "slack",
         "operation": "send_message",
         "title": "Send message",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "channel", "text"],
+        "ai_config_fields": ["text"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "channel": {"type": "string", "required": True, "max_length": 80},
+            "text": {"type": "string", "required": True, "max_length": 10000},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
     },
 }
+
+CORE_OPERATIONS = {
+    "trigger.manual": {
+        "provider": None,
+        "operation": "manual",
+        "title": "Manual Trigger",
+        "input_ports": [],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": [],
+        "ai_config_fields": [],
+        "config_schema": {"label": {"type": "string", "required": False, "max_length": 120}},
+        "allow_multiple_inputs": False,
+        "entrypoint": True,
+    },
+    "action.set": {
+        "provider": None,
+        "operation": "set_value",
+        "title": "Edit Fields",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": [],
+        "ai_config_fields": ["value"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "value": {"type": "json", "required": False},
+        },
+        "allow_multiple_inputs": True,
+        "join_semantics": "wait_for_all_parent_outputs",
+        "entrypoint": False,
+    },
+}
+
+NODE_CONTRACTS = {**CORE_OPERATIONS, **PROVIDER_OPERATIONS}
 
 
 def _now() -> str:
@@ -36,16 +98,9 @@ def validate_provider_config(node_type: str, config: dict[str, Any]) -> dict[str
     operation = PROVIDER_OPERATIONS.get(node_type)
     if operation is None:
         raise ValueError("Provider operation is not enabled in this execution build.")
-    if not isinstance(config, dict):
-        raise ValueError("Provider operation settings must be an object.")
-
-    allowed_keys = {"label", "connection_record_id"}
-    if node_type == "action.google_sheets.append_row":
-        allowed_keys.update({"spreadsheet_id", "range", "values"})
-    else:
-        allowed_keys.update({"channel", "text"})
-    if set(config) - allowed_keys:
+    if isinstance(config, dict) and set(config) - set(operation["config_schema"]):
         raise ValueError("Provider operation settings contain unsupported fields.")
+    validate_node_config(node_type, config, require_required=True)
 
     connection_record_id = config.get("connection_record_id")
     try:
@@ -79,6 +134,54 @@ def validate_provider_config(node_type: str, config: dict[str, Any]) -> dict[str
             raise ValueError("Enter a Slack message with 1 to 10,000 characters.")
 
     return operation
+
+
+def validate_node_config(node_type: str, config: Any, *, require_required: bool = False) -> None:
+    contract = NODE_CONTRACTS.get(node_type)
+    if contract is None:
+        raise ValueError("Node type is not registered for execution.")
+    if not isinstance(config, dict):
+        raise ValueError("Node settings must be an object.")
+
+    config_schema = contract["config_schema"]
+    unexpected = set(config) - set(config_schema)
+    if unexpected:
+        raise ValueError("Node settings contain an unsupported configuration field.")
+    if require_required:
+        missing = set(contract["required_fields"]) - set(config)
+        if missing:
+            raise ValueError("Node settings are missing required fields.")
+
+    for key, value in config.items():
+        field = config_schema[key]
+        field_type = field["type"]
+        if field_type == "string" and not isinstance(value, str):
+            raise ValueError(f"Node setting '{key}' must be text.")
+        if field_type == "uuid":
+            if value == "" and not require_required:
+                continue
+            try:
+                UUID(value)
+            except (ValueError, TypeError, AttributeError) as error:
+                raise ValueError(f"Node setting '{key}' must be a valid reference.") from error
+        if field_type == "scalar_array":
+            if not isinstance(value, list) or not value or len(value) > field.get("max_items", 100):
+                raise ValueError(f"Node setting '{key}' must be a non-empty list of values.")
+            if any(
+                not isinstance(item, (str, int, float, bool, type(None)))
+                or isinstance(item, float) and not math.isfinite(item)
+                or isinstance(item, str) and len(item) > 10000
+                for item in value
+            ):
+                raise ValueError(f"Node setting '{key}' contains an invalid value.")
+        if field_type == "json":
+            try:
+                json.dumps(value, allow_nan=False)
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"Node setting '{key}' must be valid JSON data.") from error
+        maximum = field.get("max_length")
+        if maximum is not None and isinstance(value, str) and len(value) > maximum:
+            raise ValueError(f"Node setting '{key}' is too long.")
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -139,6 +242,26 @@ def _call_egress_proxy(
     return result["output"]
 
 
+def _handle_manual_trigger(node_id: str, node_type: str, config: dict[str, Any], step_input: Any) -> Any:
+    return step_input
+
+
+def _handle_set_value(node_id: str, node_type: str, config: dict[str, Any], step_input: Any) -> Any:
+    return {"value": config.get("value")}
+
+
+def _handle_provider_operation(node_id: str, node_type: str, config: dict[str, Any], step_input: Any) -> Any:
+    validate_provider_config(node_type, config)
+    return _call_egress_proxy(node_id, node_type, config)
+
+
+NODE_HANDLERS = {
+    "trigger.manual": _handle_manual_trigger,
+    "action.set": _handle_set_value,
+    **{node_type: _handle_provider_operation for node_type in PROVIDER_OPERATIONS},
+}
+
+
 def _ordered_nodes(definition: dict[str, Any]) -> list[dict[str, Any]]:
     nodes = definition.get("nodes", [])
     connections = definition.get("connections", [])
@@ -194,7 +317,7 @@ def run_workflow(
             or set(single_step) != {"node_id", "input"}
             or len(ordered) != 1
             or ordered[0]["id"] != single_step.get("node_id")
-            or ordered[0].get("type") not in {"action.set", *PROVIDER_OPERATIONS}
+            or ordered[0].get("type") not in set(NODE_HANDLERS) - {"trigger.manual"}
         ):
             raise ValueError("The requested workflow step cannot be replayed.")
     else:
@@ -213,7 +336,6 @@ def run_workflow(
 
     outputs: dict[str, Any] = {}
     steps: list[dict[str, Any]] = []
-    saw_manual_trigger = False
     execution_status = "succeeded"
 
     for node in ordered:
@@ -231,16 +353,11 @@ def run_workflow(
         try:
             node_type = node["type"]
             config = node.get("config", {})
-            if node_type == "trigger.manual":
-                saw_manual_trigger = True
-                output = trigger_payload
-            elif node_type == "action.set":
-                output = {"value": config.get("value")}
-            elif node_type in PROVIDER_OPERATIONS:
-                validate_provider_config(node_type, config)
-                output = _call_egress_proxy(node["id"], node_type, config)
-            else:
+            validate_node_config(node_type, config, require_required=True)
+            handler = NODE_HANDLERS.get(node_type)
+            if handler is None:
                 raise ValueError(f"Node type '{node_type}' is not enabled in this execution build.")
+            output = handler(node["id"], node_type, config, step_input)
             outputs[node["id"]] = output
             steps.append({
                 "node_id": node["id"],

@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 import app.egress_proxy as proxy
 from app.egress_security import config_digest, create_execution_grant
@@ -49,6 +50,25 @@ def grant_for(config: dict[str, object], *, node_id: str = NODE_ID, node_type: s
         signing_key=SIGNING_KEY,
         expires_in=60,
     )
+
+
+def test_proxy_rejects_non_nango_egress_destination(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(proxy, "get_settings", lambda: SimpleNamespace(
+        nango_api_key="server-only-nango-key",
+        nango_api_url="https://attacker.example",
+    ))
+
+    def unexpected_client(**kwargs: object) -> object:
+        pytest.fail("The proxy must reject an unapproved Nango API host before opening a connection.")
+
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", unexpected_client)
+
+    async def call_proxy() -> None:
+        with pytest.raises(HTTPException) as error:
+            await proxy._call_nango_proxy("/proxy/api/chat.postMessage", {}, {}, {})
+        assert error.value.status_code == 503
+
+    asyncio.run(call_proxy())
 
 
 async def post_operation(payload: dict[str, object], grant: str) -> httpx.Response:

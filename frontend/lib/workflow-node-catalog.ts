@@ -1,3 +1,5 @@
+import type { WorkflowNodeCapability } from "./api";
+
 export type NodeCategory = "Triggers" | "Logic & Control" | "Data & Transform" | "AI" | "Apps";
 export type NodeAvailability = "live" | "needs_connection" | "coming_soon";
 
@@ -62,6 +64,19 @@ export const workflowNodeCatalog: WorkflowNodeCatalogItem[] = [
   { type: "action.google_sheets.append_row", title: "Google Sheets · Append a row", category: "Apps", description: "Add a row to a connected spreadsheet.", icon: "▦", availability: "coming_soon", provider: "google-sheet", searchTerms: ["sheets", "spreadsheet"] },
   { type: "action.slack.send_message", title: "Slack · Send a message", category: "Apps", description: "Post a message to a connected channel.", icon: "▤", availability: "coming_soon", provider: "slack", searchTerms: ["chat", "message"] },
 ];
+
+export function applyNodeCapabilities(
+  items: WorkflowNodeCatalogItem[],
+  capabilities: WorkflowNodeCapability[],
+): WorkflowNodeCatalogItem[] {
+  const capabilityByType = new Map(capabilities.map((capability) => [capability.type, capability]));
+  return items.map((item) => {
+    const capability = capabilityByType.get(item.type);
+    return capability && !item.connectorOnly
+      ? { ...item, availability: capability.availability }
+      : item;
+  });
+}
 
 function editDistance(left: string, right: string): number {
   if (left === right) return 0;

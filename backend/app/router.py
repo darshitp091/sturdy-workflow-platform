@@ -8,6 +8,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.ai_workflows import generate_workflow_drafts, get_ai_status
@@ -21,9 +22,16 @@ from app.integrations import (
     disconnect_connection,
     list_provider_catalog,
     list_workspace_connections,
+    list_workspace_node_capabilities,
     restricted_egress_ready,
 )
+from app.product_help import (
+    answer_public_product_question,
+    answer_workspace_product_question,
+    public_copilot_status,
+)
 from app.schemas import (
+    AIWorkflowDraftResponse,
     AIWorkflowDraftRequest,
     APIKeyCreate,
     BillingCheckoutRequest,
@@ -32,11 +40,14 @@ from app.schemas import (
     NotificationPreferencesUpdate,
     OrganizationInvitationCreate,
     OrganizationUpdate,
+    ProductCopilotRequest,
+    ProductCopilotResponse,
     SupportAIDraftRequest,
     SupportAIDraftReviewRequest,
     SupportTicketCreateRequest,
     SupportTicketMessageCreateRequest,
     SupportTicketStatusRequest,
+    WorkspaceCopilotRequest,
     WorkflowCreate,
     WorkflowDefinition,
     WorkflowPatch,
@@ -228,11 +239,11 @@ async def get_sturdy_ai_status(
     return await get_ai_status(context, workspace_id)
 
 
-@router.post("/ai/workflow-drafts")
+@router.post("/ai/workflow-drafts", response_model=AIWorkflowDraftResponse)
 async def post_ai_workflow_drafts(
     request: AIWorkflowDraftRequest,
     context: AuthContext = Depends(require_auth),
-) -> dict[str, Any]:
+) -> AIWorkflowDraftResponse:
     return await generate_workflow_drafts(
         context,
         workspace_id=request.workspace_id,
@@ -240,6 +251,27 @@ async def post_ai_workflow_drafts(
         max_drafts=request.max_drafts,
         ai_disclosure_accepted=request.ai_disclosure_accepted,
     )
+
+
+@router.get("/ai/public-status")
+async def get_public_ai_status() -> dict[str, Any]:
+    return public_copilot_status()
+
+
+@router.post("/ai/public-help", response_model=ProductCopilotResponse)
+async def post_public_product_help(
+    request: ProductCopilotRequest,
+    http_request: Request,
+) -> ProductCopilotResponse:
+    return await answer_public_product_question(request, http_request)
+
+
+@router.post("/ai/workspace-help", response_model=ProductCopilotResponse)
+async def post_workspace_product_help(
+    request: WorkspaceCopilotRequest,
+    context: AuthContext = Depends(require_auth),
+) -> ProductCopilotResponse:
+    return await answer_workspace_product_question(context, request)
 
 
 @router.post("/support/tickets/{ticket_id}/ai-draft/review")
@@ -269,6 +301,14 @@ async def get_integration_connections(
     context: AuthContext = Depends(require_auth),
 ) -> dict[str, Any]:
     return await list_workspace_connections(context, workspace_id)
+
+
+@router.get("/workflow/capabilities")
+async def get_workflow_capabilities(
+    workspace_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await list_workspace_node_capabilities(context, workspace_id)
 
 
 @router.post("/integrations/connect-session")
@@ -984,7 +1024,13 @@ async def execute_workflow(
     )
     if not versions:
         raise HTTPException(status_code=409, detail="The current workflow version is unavailable.")
-    definition = WorkflowDefinition.model_validate(versions[0]["definition"])
+    try:
+        definition = WorkflowDefinition.model_validate(versions[0]["definition"])
+    except ValidationError as error:
+        raise HTTPException(
+            status_code=422,
+            detail="This saved workflow has invalid connections or settings. Open it in the editor, correct them, and save a new version before running.",
+        ) from error
     if not any(node.type == "trigger.manual" for node in definition.nodes):
         raise HTTPException(status_code=422, detail="Add a manual trigger before running this workflow.")
     provider_nodes = [node for node in definition.nodes if node.type in PROVIDER_OPERATIONS]

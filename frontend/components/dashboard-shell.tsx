@@ -6,6 +6,7 @@ import { useEffect } from "react";
 
 import { Brand } from "@/components/site-chrome";
 import { useAuth } from "@/components/auth-provider";
+import { ProductCopilot } from "@/components/product-copilot";
 import { WorkspaceTopbar } from "@/components/workspace-topbar";
 import { apiRequest } from "@/lib/api";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -88,6 +89,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         <WorkspaceTopbar activeLabel={activeLabel} accessToken={auth.accessToken} email={auth.user?.email ?? ""} onSignOut={signOut} />
         <div className="app-content">{children}</div>
       </main>
+      <ProductCopilot surface="workspace" />
     </div>
   );
 }

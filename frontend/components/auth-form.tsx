@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getSafeNextPath as normalizeSafeNextPath } from "@/lib/safe-next-path";
 import { AuthLayout } from "@/components/auth-layout";
 import { PasswordField } from "@/components/password-field";
 
@@ -30,7 +31,7 @@ export function AuthForm({ mode, initialMessage = "" }: { mode: AuthMode; initia
 
   function getSafeNextPath() {
     const next = new URLSearchParams(window.location.search).get("next");
-    return next?.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
+    return normalizeSafeNextPath(next);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -55,7 +56,7 @@ export function AuthForm({ mode, initialMessage = "" }: { mode: AuthMode; initia
           password,
           options: {
             data: { full_name: fullName, organization_name: organizationName },
-            emailRedirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
+            emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(getSafeNextPath())}`,
           },
         });
         if (error) throw error;
@@ -115,7 +116,7 @@ export function AuthForm({ mode, initialMessage = "" }: { mode: AuthMode; initia
           <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? "Please wait…" : text.submit}</button>
         </form>
         <p className="auth-switch">
-          {mode === "login" ? <>New to Sturdy? <Link href="/signup">Create a workspace</Link></> : mode === "signup" ? <>Already have a workspace? <Link href="/login">Sign in</Link></> : <>Remembered it? <Link href="/login">Back to sign in</Link></>}
+          {mode === "login" ? <>New to Sturdy? <Link href="/signup" onClick={(event) => { event.preventDefault(); router.push(`/signup?next=${encodeURIComponent(getSafeNextPath())}`); }}>Create a workspace</Link></> : mode === "signup" ? <>Already have a workspace? <Link href="/login" onClick={(event) => { event.preventDefault(); router.push(`/login?next=${encodeURIComponent(getSafeNextPath())}`); }}>Sign in</Link></> : <>Remembered it? <Link href="/login">Back to sign in</Link></>}
         </p>
         <p className="auth-trial">10-day trial · No payment card required</p>
       </div>

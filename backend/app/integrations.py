@@ -7,6 +7,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.auth import AuthContext
+from app.capabilities import build_node_capabilities
 from app.config import get_settings
 from app.supabase_client import supabase_request
 from worker.runner import PROVIDER_OPERATIONS
@@ -218,6 +219,31 @@ async def list_workspace_connections(context: AuthContext, workspace_id: UUID) -
         "connections": rows,
         "can_manage": role in {"owner", "admin"},
     }
+
+
+async def list_workspace_node_capabilities(context: AuthContext, workspace_id: UUID) -> dict[str, Any]:
+    workspace = await _get_workspace(context.access_token, workspace_id)
+    await _get_workspace_role(context, str(workspace["organization_id"]))
+    connection_rows = await supabase_request(
+        "rest/v1/connections",
+        context.access_token,
+        params={
+            "select": "provider",
+            "organization_id": f"eq.{workspace['organization_id']}",
+        },
+    )
+    connected_providers = {
+        str(row["provider"]).lower()
+        for row in connection_rows
+        if isinstance(row.get("provider"), str)
+    }
+    try:
+        providers = await list_provider_catalog()
+        catalog_available = True
+    except HTTPException:
+        providers = []
+        catalog_available = False
+    return build_node_capabilities(providers, connected_providers, catalog_available=catalog_available)
 
 
 async def _require_configured_integration(provider: str, integration_id: str) -> dict[str, Any]:
