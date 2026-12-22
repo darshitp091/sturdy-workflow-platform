@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getSafeNextPath as normalizeSafeNextPath } from "@/lib/safe-next-path";
 import { AuthLayout } from "@/components/auth-layout";
 import { PasswordField } from "@/components/password-field";
 
@@ -30,7 +31,7 @@ export function AuthForm({ mode, initialMessage = "" }: { mode: AuthMode; initia
 
   function getSafeNextPath() {
     const next = new URLSearchParams(window.location.search).get("next");
-    return next?.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
+    return normalizeSafeNextPath(next);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {

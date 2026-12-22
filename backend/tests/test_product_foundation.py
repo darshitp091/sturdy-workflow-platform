@@ -14,7 +14,7 @@ from app.schemas import WorkflowDefinition, WorkflowCreate
 from app.execution_queue import get_execution_queue
 from app.execution_worker import run_in_sandbox
 from app.supabase_client import supabase_request
-from worker.runner import run_workflow
+from worker.runner import run_workflow, validate_node_config
 
 
 def test_workflow_rejects_connections_to_missing_nodes() -> None:
@@ -50,6 +50,55 @@ def test_workflow_accepts_a_connected_trigger_and_action() -> None:
 
     assert len(definition.nodes) == 2
     assert len(definition.connections) == 1
+
+
+def test_workflow_preserves_legacy_fan_in_join_execution() -> None:
+    trigger_id, first_id, second_id, join_id = (uuid4() for _ in range(4))
+    definition = WorkflowDefinition.model_validate({
+        "nodes": [
+            {"id": str(trigger_id), "type": "trigger.manual", "config": {}},
+            {"id": str(first_id), "type": "action.set", "config": {"value": "first"}},
+            {"id": str(second_id), "type": "action.set", "config": {"value": "second"}},
+            {"id": str(join_id), "type": "action.set", "config": {"value": "joined"}},
+        ],
+        "connections": [
+            {"source": str(trigger_id), "target": str(first_id)},
+            {"source": str(trigger_id), "target": str(second_id)},
+            {"source": str(first_id), "target": str(join_id)},
+            {"source": str(second_id), "target": str(join_id)},
+        ],
+    })
+
+    result = run_workflow(definition.model_dump(mode="json"), {})
+    join_step = next(step for step in result["steps"] if step["node_id"] == str(join_id))
+
+    assert result["status"] == "succeeded"
+    assert join_step["input"] == {
+        str(first_id): {"value": "first"},
+        str(second_id): {"value": "second"},
+    }
+    assert result["outputs"][str(join_id)] == {"value": "joined"}
+
+
+def test_workflow_draft_allows_unselected_provider_account_but_execution_does_not() -> None:
+    trigger_id = uuid4()
+    slack_id = uuid4()
+    slack_config = {
+        "connection_record_id": "",
+        "channel": "C0123456789",
+        "text": "A test message",
+    }
+    definition = WorkflowDefinition.model_validate({
+        "nodes": [
+            {"id": str(trigger_id), "type": "trigger.manual", "config": {}},
+            {"id": str(slack_id), "type": "action.slack.send_message", "config": slack_config},
+        ],
+        "connections": [{"source": str(trigger_id), "target": str(slack_id)}],
+    })
+
+    assert definition.nodes[1].config["connection_record_id"] == ""
+    with pytest.raises(ValueError, match="valid reference"):
+        validate_node_config("action.slack.send_message", slack_config, require_required=True)
 
 
 def test_workflow_rejects_non_finite_node_positions() -> None:
@@ -109,6 +158,46 @@ def test_delete_workflow_uses_guarded_atomic_rpc(monkeypatch: pytest.MonkeyPatch
         "method": "POST",
         "payload": {"p_workflow_id": str(workflow_id)},
     }]
+
+
+def test_execute_returns_actionable_client_error_for_invalid_stored_graph(monkeypatch: pytest.MonkeyPatch) -> None:
+    workflow_id = uuid4()
+    version_id = uuid4()
+    trigger_id, first_id, second_id = (str(uuid4()) for _ in range(3))
+    stored_definition = {
+        "nodes": [
+            {"id": trigger_id, "type": "trigger.manual", "config": {}},
+            {"id": first_id, "type": "action.set", "config": {"value": "first"}},
+            {"id": second_id, "type": "action.set", "config": {"value": "second"}},
+        ],
+        "connections": [
+            {"source": trigger_id, "target": first_id},
+            {"source": first_id, "target": second_id},
+            {"source": second_id, "target": first_id},
+        ],
+    }
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> object:
+        if path == "rest/v1/workflows":
+            return [{"id": str(workflow_id), "current_version_id": str(version_id)}]
+        if path == "rest/v1/workflow_versions":
+            return [{"definition": stored_definition}]
+        raise AssertionError(f"Unexpected request: {path}")
+
+    async def fake_threadpool(func: object, *args: object, **kwargs: object) -> object:
+        if func is api_router.get_execution_queue:
+            return object()
+        raise AssertionError("This legacy graph must fail before an execution is enqueued.")
+
+    monkeypatch.setattr(api_router, "get_settings", lambda: SimpleNamespace(redis_url="redis://test"))
+    monkeypatch.setattr(api_router, "supabase_request", fake_supabase_request)
+    monkeypatch.setattr(api_router, "run_in_threadpool", fake_threadpool)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(api_router.execute_workflow(workflow_id, SimpleNamespace(access_token="workspace-token")))
+
+    assert error.value.status_code == 422
+    assert "saved workflow" in error.value.detail.lower()
 
 
 def test_dashboard_execution_metrics_uses_organization_scoped_period_rpc(monkeypatch: pytest.MonkeyPatch) -> None:

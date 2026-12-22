@@ -3,7 +3,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 import httpx
@@ -20,6 +20,7 @@ from worker.runner import PROVIDER_OPERATIONS, validate_provider_config
 
 MAX_PROXY_REQUEST_BYTES = 1024 * 1024
 MAX_PROVIDER_RESPONSE_BYTES = 1024 * 1024
+NANGO_API_HOST = "api.nango.dev"
 SLACK_CHANNEL_PATTERN = re.compile(r"[A-Z0-9]{2,80}")
 GOOGLE_SHEET_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,200}")
 GOOGLE_RANGE_PATTERN = re.compile(r"[A-Za-z0-9_ !:$'.,-]{1,200}")
@@ -120,6 +121,7 @@ async def _call_nango_proxy(
     settings = get_settings()
     if not settings.nango_api_key:
         raise HTTPException(status_code=503, detail="Provider execution is not configured.")
+    api_base_url = _validated_nango_api_base_url(settings.nango_api_url)
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(connect=5, read=20, write=5, pool=5),
@@ -128,7 +130,7 @@ async def _call_nango_proxy(
         ) as client:
             async with client.stream(
                 "POST",
-                f"{settings.nango_api_url.rstrip('/')}{endpoint}",
+                f"{api_base_url}{endpoint}",
                 params=params,
                 headers=headers,
                 json=payload,
@@ -152,6 +154,28 @@ async def _call_nango_proxy(
     if not isinstance(result_json, dict):
         raise HTTPException(status_code=502, detail="Nango returned an invalid provider response.")
     return result_json
+
+
+def _validated_nango_api_base_url(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        parsed = None
+        port = None
+    if (
+        parsed is None
+        or parsed.scheme != "https"
+        or parsed.hostname != NANGO_API_HOST
+        or port not in {None, 443}
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise HTTPException(status_code=503, detail="Provider execution is not configured.")
+    return f"https://{NANGO_API_HOST}"
 
 
 @app.post("/v1/operations")

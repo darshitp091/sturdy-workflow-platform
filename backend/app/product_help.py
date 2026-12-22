@@ -31,7 +31,13 @@ PUBLIC_RATE_WINDOW_SECONDS = 60
 _public_requests: dict[str, list[float]] = {}
 _token_pattern = re.compile(r"[a-z0-9][a-z0-9_-]{2,}", re.IGNORECASE)
 _web_url_pattern = re.compile(r"(?:https?://|www\.)", re.IGNORECASE)
-_support_request_pattern = re.compile(r"\b(?:support|ticket|contact (?:the )?team|report (?:a )?(?:bug|problem|issue))\b", re.IGNORECASE)
+_support_request_pattern = re.compile(
+    r"\b(?:contact|reach out to|email|message|open|create|submit|file|raise|send|talk to)\s+"
+    r"(?:(?:the|a|an)\s+)?(?:support(?:\s+(?:team|ticket|request))?|ticket|team)\b"
+    r"|\b(?:i need|i want|can you|could you|please)\b.{0,80}\b"
+    r"(?:support ticket|support request|support team|contact support|report (?:a )?(?:bug|problem|issue))\b",
+    re.IGNORECASE,
+)
 
 
 def public_copilot_status() -> dict[str, Any]:

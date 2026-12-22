@@ -93,12 +93,17 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
     ai_draft_failures = 1
     ai_empty_draft_failures = 1
     ai_defer_next = False
+    ai_multiround_clarification = False
+    ai_clarification_round = 0
+    ai_draft_prompts: list[str] = []
     ai_pending_route: object | None = None
     ai_workflow: dict[str, object] | None = None
     ai_versions: list[dict[str, object]] = []
     ai_stored_definition: dict[str, object] = {"nodes": [], "connections": []}
     workflow_creation_requests = 0
     ai_copilot_requests = 0
+    ai_copilot_defer_next = False
+    ai_copilot_pending_route: object | None = None
     public_copilot_requests = 0
     support_ticket_posts = 0
     execution_requests = 0
@@ -157,7 +162,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         nonlocal nango_session_requests
         nonlocal support_ticket
         nonlocal workflow_deleted
-        nonlocal ai_available, ai_status_failures, ai_draft_requests, ai_draft_failures, ai_empty_draft_failures, ai_defer_next, ai_pending_route, ai_workflow, ai_versions, ai_stored_definition, workflow_creation_requests, ai_copilot_requests, public_copilot_requests, support_ticket_posts
+        nonlocal ai_available, ai_status_failures, ai_draft_requests, ai_draft_failures, ai_empty_draft_failures, ai_defer_next, ai_multiround_clarification, ai_clarification_round, ai_draft_prompts, ai_pending_route, ai_workflow, ai_versions, ai_stored_definition, workflow_creation_requests, ai_copilot_requests, ai_copilot_defer_next, ai_copilot_pending_route, public_copilot_requests, support_ticket_posts
         request = route.request  # type: ignore[attr-defined]
         if request.resource_type == "document":
             route.continue_()  # type: ignore[attr-defined]
@@ -411,6 +416,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             fulfill(route, {"current_runs": 3, "previous_runs": 2, "current_succeeded": 2, "current_failed": 1, "previous_succeeded": 1, "previous_failed": 1})
         elif path == "/ai/workflow-drafts" and request.method == "POST":
             ai_draft_requests += 1
+            ai_draft_prompts.append(request.post_data_json["prompt"])
             if ai_defer_next:
                 ai_defer_next = False
                 ai_pending_route = route
@@ -428,6 +434,44 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                     "auto_saved": False,
                     "auto_executed": False,
                 })
+            elif ai_multiround_clarification:
+                ai_clarification_round += 1
+                if ai_clarification_round == 1:
+                    fulfill(route, {
+                        "state": "needs_clarification",
+                        "assistant_name": "Sturdy-v1",
+                        "message": "One fixed value is missing.",
+                        "questions": ["What should the first value be?"],
+                    })
+                elif ai_clarification_round == 2:
+                    fulfill(route, {
+                        "state": "needs_clarification",
+                        "assistant_name": "Sturdy-v1",
+                        "message": "The second fixed value is missing.",
+                        "questions": ["What should the second value be?"],
+                    })
+                else:
+                    fulfill(route, {
+                        "state": "ready",
+                        "assistant_name": "Sturdy-v1",
+                        "message": "Review the complete workflow graph before saving.",
+                        "name": "Two clarified values",
+                        "summary": "Set two user-provided values.",
+                        "definition": {
+                            "nodes": [
+                                {"id": "clarified-trigger", "type": "trigger.manual", "config": {"label": "When I run this"}, "position_x": 100, "position_y": 100},
+                                {"id": "clarified-first", "type": "action.set", "config": {"label": "First value", "value": "North"}, "position_x": 430, "position_y": 100},
+                                {"id": "clarified-second", "type": "action.set", "config": {"label": "Second value", "value": "South"}, "position_x": 430, "position_y": 1000},
+                            ],
+                            "connections": [
+                                {"source": "clarified-trigger", "target": "clarified-first", "source_handle": "out", "target_handle": "in"},
+                                {"source": "clarified-trigger", "target": "clarified-second", "source_handle": "out", "target_handle": "in"},
+                            ],
+                        },
+                        "node_setup_notices": [],
+                        "auto_saved": False,
+                        "auto_executed": False,
+                    })
             else:
                 fulfill(route, {
                     "state": "ready",
@@ -437,7 +481,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                     "summary": "Set two fixed values when manually run.",
                     "definition": {
                         "nodes": [
-                            {"id": "ai-action-two", "type": "action.set", "config": {"label": "Second fixed value", "value": "Follow-up"}, "position_x": 430, "position_y": 280},
+                            {"id": "ai-action-two", "type": "action.set", "config": {"label": "Second fixed value", "value": "Follow-up"}, "position_x": 430, "position_y": 1000},
                             {"id": "ai-trigger", "type": "trigger.manual", "config": {"label": "When I run this"}, "position_x": 100, "position_y": 180},
                             {"id": "ai-action-one", "type": "action.set", "config": {"label": "First fixed value", "value": "Review"}, "position_x": 430, "position_y": 100},
                         ],
@@ -452,6 +496,10 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                 })
         elif path == "/ai/workspace-help" and request.method == "POST":
             ai_copilot_requests += 1
+            if ai_copilot_defer_next:
+                ai_copilot_defer_next = False
+                ai_copilot_pending_route = route
+                return
             prompt = request.post_data_json["prompt"].lower()
             if "support" in prompt:
                 fulfill(route, {
@@ -1025,16 +1073,54 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         assert any(path == "POST /workflows/ai-draft-workflow/versions" for path in mocked_api_requests), "Saving is a separate explicit user action."
         assert execution_requests == executions_before_ai, "Saving the generated graph must not run it."
 
+        ai_multiround_clarification = True
+        ai_clarification_round = 0
+        prompt_start = len(ai_draft_prompts)
+        page.goto(f"{base_url.rstrip('/')}/workflows/new/ai", wait_until="domcontentloaded", timeout=60000)
+        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("When I run this workflow, set two fixed values.")
+        page.get_by_role("checkbox", name=re.compile("external AI service")).check()
+        page.get_by_role("button", name=re.compile("Build workflow")).click()
+        page.get_by_text("What should the first value be?", exact=True).wait_for(timeout=10000)
+        page.get_by_role("textbox", name="Your answer").fill("First answer is North")
+        page.get_by_role("button", name="Answer and build").click()
+        page.get_by_text("What should the second value be?", exact=True).wait_for(timeout=10000)
+        page.get_by_role("textbox", name="Your answer").fill("Second answer is South")
+        page.get_by_role("button", name="Answer and build").click()
+        page.get_by_role("textbox", name="Workflow name").wait_for(timeout=10000)
+        assert "First answer is North" in ai_draft_prompts[prompt_start + 1]
+        assert "First answer is North" in ai_draft_prompts[prompt_start + 2]
+        assert "Second answer is South" in ai_draft_prompts[prompt_start + 2]
+        assert "When I run this workflow, set two fixed values." in ai_draft_prompts[prompt_start + 2]
+        distant_node = page.locator(".editor-node").filter(has_text="Second value")
+        distant_node.wait_for(timeout=10000)
+        canvas_height = page.locator(".canvas-plane").evaluate("element => Number.parseFloat(element.style.height)")
+        assert canvas_height >= 1192, "The canvas must expand to keep a generated node at y=1000 accessible."
+        assert distant_node.count() == 1
+        assert page.locator(".workflow-connection").count() == 2
+        ai_multiround_clarification = False
+
+        ai_multiround_clarification = True
+        ai_clarification_round = 0
+        page.goto(f"{base_url.rstrip('/')}/workflows/new/ai", wait_until="domcontentloaded", timeout=60000)
+        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("x" * 1980)
+        page.get_by_role("checkbox", name=re.compile("external AI service")).check()
+        page.get_by_role("button", name=re.compile("Build workflow")).click()
+        page.get_by_text("What should the first value be?", exact=True).wait_for(timeout=10000)
+        page.get_by_text("0 entered; 0 characters remain in the full request.", exact=False).wait_for()
+        assert page.get_by_role("button", name="Answer and build").is_disabled(), "The combined request limit must not silently truncate the clarification answer."
+        ai_multiround_clarification = False
+
         ai_defer_next = True
+        ai_shell_posts = workflow_creation_requests
         page.goto(f"{base_url.rstrip('/')}/workflows/new/ai", wait_until="domcontentloaded", timeout=60000)
         page.get_by_role("textbox", name="Describe the workflow you want to build").fill("Create another draft")
         page.get_by_role("checkbox", name=re.compile("external AI service")).check()
         page.get_by_role("button", name=re.compile("Build workflow")).click()
         page.get_by_role("button", name="Cancel draft").wait_for(timeout=10000)
-        assert workflow_creation_requests == ai_shell_posts + 1
+        assert workflow_creation_requests == ai_shell_posts
         page.get_by_role("button", name="Cancel draft").click()
         page.get_by_role("button", name="Build workflow").wait_for(timeout=10000)
-        assert workflow_creation_requests == ai_shell_posts + 1, "Canceling before the graph is ready must not create an empty workflow."
+        assert workflow_creation_requests == ai_shell_posts, "Canceling before the graph is ready must not create an empty workflow."
         if ai_pending_route:
             try:
                 ai_pending_route.abort()  # type: ignore[attr-defined]
@@ -1061,6 +1147,36 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         assert page.get_by_role("textbox", name="Subject").input_value() == "Workflow run issue"
         assert page.get_by_role("textbox", name="Details").input_value() == "My manual run did not finish."
         assert support_ticket_posts == posts_before_prefill, "Preparing a support request must not submit it."
+
+        page.get_by_role("button", name="Sturdy assistant").click()
+        ai_copilot_defer_next = True
+        copilot_prompt = page.get_by_role("textbox", name="Ask about Sturdy")
+        copilot_prompt.fill("How do I build and save a workflow?")
+        page.get_by_role("button", name="Ask Sturdy").click()
+        page.get_by_role("button", name=re.compile("Thinking")).wait_for(timeout=10000)
+        copilot_prompt.fill("I typed this while the first answer was loading.")
+        assert ai_copilot_pending_route is not None, "The mocked assistant response should be waiting for release."
+        fulfill(ai_copilot_pending_route, {
+            "assistant_name": "Sturdy-v1",
+            "answer": "Save a version before running the workflow.",
+            "sources": [{"id": "workflow_builder", "title": "Build and save workflows"}],
+            "suggested_route": None,
+            "support_prefill": None,
+            "knowledge_version": "test-help-v1",
+        })
+        ai_copilot_pending_route = None
+        page.get_by_text("Save a version before running the workflow.", exact=False).wait_for(timeout=10000)
+        assert copilot_prompt.input_value() == "I typed this while the first answer was loading.", "A response must not erase text entered after its request began."
+
+        copilot_prompt.fill("I need help with a support ticket about an app issue.")
+        page.get_by_role("button", name="Ask Sturdy").click()
+        page.get_by_role("button", name="Review a support request").wait_for(timeout=10000)
+        posts_before_same_page_prefill = support_ticket_posts
+        page.get_by_role("button", name="Review a support request").click()
+        assert page.get_by_role("textbox", name="Subject").input_value() == "Workflow run issue"
+        assert page.get_by_role("textbox", name="Details").input_value() == "My manual run did not finish."
+        assert support_ticket_posts == posts_before_same_page_prefill, "An in-place support prefill must not submit a ticket."
+        assert page.evaluate("sessionStorage.getItem('sturdy:copilot-support-prefill')") is None, "A consumed support draft must not reappear on a later visit."
 
         page.goto(f"{base_url.rstrip('/')}/settings", wait_until="domcontentloaded", timeout=60000)
         try:

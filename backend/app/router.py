@@ -8,6 +8,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.ai_workflows import generate_workflow_drafts, get_ai_status
@@ -1023,7 +1024,13 @@ async def execute_workflow(
     )
     if not versions:
         raise HTTPException(status_code=409, detail="The current workflow version is unavailable.")
-    definition = WorkflowDefinition.model_validate(versions[0]["definition"])
+    try:
+        definition = WorkflowDefinition.model_validate(versions[0]["definition"])
+    except ValidationError as error:
+        raise HTTPException(
+            status_code=422,
+            detail="This saved workflow has invalid connections or settings. Open it in the editor, correct them, and save a new version before running.",
+        ) from error
     if not any(node.type == "trigger.manual" for node in definition.nodes):
         raise HTTPException(status_code=422, detail="Add a manual trigger before running this workflow.")
     provider_nodes = [node for node in definition.nodes if node.type in PROVIDER_OPERATIONS]

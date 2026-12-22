@@ -2,7 +2,9 @@ import asyncio
 import json
 import time
 import hashlib
+import re
 from types import SimpleNamespace
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -136,6 +138,28 @@ def test_support_prefill_is_only_returned_after_request_and_never_submitted() ->
         "support_prefill": {"subject": "Unasked request", "message": "Please submit this."},
     }), articles, support_requested=False)
     assert no_request["support_prefill"] is None
+
+
+def test_support_prefill_requires_contact_intent_not_a_product_capability_question() -> None:
+    assert not product_help._support_request_pattern.search("Does Sturdy support Slack?")
+    assert product_help._support_request_pattern.search("I need help with a support ticket")
+    assert product_help._support_request_pattern.search("Please contact the support team")
+
+
+def test_frontend_and_backend_route_allowlists_stay_in_sync() -> None:
+    frontend_path = Path(__file__).resolve().parents[2] / "frontend" / "components" / "product-copilot.tsx"
+    frontend_source = frontend_path.read_text(encoding="utf-8")
+    entries = re.findall(
+        r'^\s*([a-z_]+): \{ path: "([^"]+)", label: "([^"]+)", requiresAuth: (true|false) \},$',
+        frontend_source,
+        flags=re.MULTILINE,
+    )
+    frontend_routes = {
+        key: {"path": path, "label": label, "requires_auth": requires_auth == "true"}
+        for key, path, label, requires_auth in entries
+    }
+
+    assert frontend_routes == ROUTE_ALLOWLIST
 
 
 def test_workspace_context_contains_no_connection_ids_or_credentials(monkeypatch: pytest.MonkeyPatch) -> None:

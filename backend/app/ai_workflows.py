@@ -246,6 +246,8 @@ def _operation_schemas(apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 for port in contract["output_ports"]
             ],
             "required_output_ports": list(contract["required_output_ports"]),
+            "allow_multiple_inputs": contract.get("allow_multiple_inputs") is True,
+            "join_semantics": contract.get("join_semantics"),
             "required_fields": [field for field in contract["required_fields"] if field != "connection_record_id"],
             "connection_required": "connection_record_id" in contract["config_schema"],
             "connected": bool(app_by_provider.get(provider, {}).get("connected")) if provider else False,
@@ -358,7 +360,16 @@ def _prompt_mentions_app(prompt: str, aliases: list[str]) -> bool:
     return False
 
 
+def _without_fixed_text_values(prompt: str) -> str:
+    value_assignment = re.compile(
+        r"""\b(?:set|assign|store|write)\s+(?:the\s+)?(?:fixed\s+)?(?:value|field|text)\s+(?:to|as)\s*(["'`]).*?\1""",
+        re.IGNORECASE,
+    )
+    return value_assignment.sub(" ", prompt)
+
+
 def _requested_apps(prompt: str, apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    app_reference_text = _without_fixed_text_values(prompt)
     apps_by_provider = {app["provider"]: app for app in apps}
     provider_names = set(KNOWN_APP_ALIASES) | set(apps_by_provider)
     mentions = []
@@ -367,7 +378,7 @@ def _requested_apps(prompt: str, apps: list[dict[str, Any]]) -> list[dict[str, A
         aliases = list(KNOWN_APP_ALIASES.get(provider, ()))
         if app:
             aliases.extend([app["display_name"], provider.replace("-", " "), provider])
-        if _prompt_mentions_app(prompt, [alias for alias in aliases if alias]):
+        if _prompt_mentions_app(app_reference_text, [alias for alias in aliases if alias]):
             mentions.append({
                 "provider": provider,
                 "display_name": app["display_name"] if app else aliases[0].title(),
@@ -591,6 +602,21 @@ def _compile_graph(
 
 def _validation_feedback_code(message: str) -> str:
     lowered = message.lower()
+    known_codes = {
+        "missing_requested_app",
+        "invalid_or_missing_port",
+        "incompatible_port_types",
+        "cycle_detected",
+        "missing_branch_path",
+        "missing_required_input",
+        "disconnected_node_or_invalid_trigger",
+        "duplicate_connection",
+        "invalid_connection",
+        "invalid_node_configuration",
+        "invalid_graph",
+    }
+    if lowered in known_codes:
+        return lowered
     if "handle" in lowered or "port" in lowered:
         return "invalid_or_missing_port"
     if "data types" in lowered:

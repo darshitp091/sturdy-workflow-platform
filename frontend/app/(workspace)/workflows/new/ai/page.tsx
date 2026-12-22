@@ -7,6 +7,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { apiRequest, type SturdyAIStatus, type Workflow, type WorkflowDraftHandoff, type WorkflowDraftResponse, type Workspace } from "@/lib/api";
 
+const MAX_AI_PROMPT_LENGTH = 2000;
+
 export default function AIWorkflowComposerPage() {
   const { accessToken } = useAuth();
   const router = useRouter();
@@ -15,6 +17,7 @@ export default function AIWorkflowComposerPage() {
   const [status, setStatus] = useState<SturdyAIStatus | null>(null);
   const [prompt, setPrompt] = useState("");
   const [followUp, setFollowUp] = useState("");
+  const [clarificationAnswers, setClarificationAnswers] = useState<string[]>([]);
   const [clarification, setClarification] = useState<Extract<WorkflowDraftResponse, { state: "needs_clarification" }> | null>(null);
   const [unsupported, setUnsupported] = useState<Extract<WorkflowDraftResponse, { state: "unsupported" }> | null>(null);
   const [disclosureAccepted, setDisclosureAccepted] = useState(false);
@@ -37,6 +40,9 @@ export default function AIWorkflowComposerPage() {
     'Create a manual workflow that sets the value to "Follow up today".',
     ...(appExample ? [appExample] : []),
   ];
+  const clarificationHistory = clarificationAnswers.map((answer, index) => `Answer ${index + 1}: ${answer}`).join("\n");
+  const clarificationPromptPrefix = `${prompt.trim()}${clarificationHistory ? `\n\nClarifications so far:\n${clarificationHistory}` : ""}\n\nAdditional details: `;
+  const followUpRemaining = Math.max(0, MAX_AI_PROMPT_LENGTH - clarificationPromptPrefix.length);
 
   useEffect(() => () => activeRequest.current?.abort(), []);
 
@@ -69,7 +75,7 @@ export default function AIWorkflowComposerPage() {
   async function buildWorkflow(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!accessToken || !workspace || !status?.available || !disclosureAccepted || !prompt.trim() || creating) return;
-    if (clarification && !followUp.trim()) return;
+    if (clarification && (!followUp.trim() || clarificationPromptPrefix.length + followUp.trim().length > MAX_AI_PROMPT_LENGTH)) return;
     setCreating(true);
     setRequestPhase("drafting");
     setError("");
@@ -79,8 +85,11 @@ export default function AIWorkflowComposerPage() {
     let handoffStorageKey: string | null = null;
     try {
       const requestPrompt = clarification
-        ? `${prompt.trim()}\n\nAdditional details: ${followUp.trim()}`
+        ? `${clarificationPromptPrefix}${followUp.trim()}`
         : prompt.trim();
+      const answersForNextRequest = clarification && followUp.trim()
+        ? [...clarificationAnswers, followUp.trim()]
+        : clarificationAnswers;
       const result = await apiRequest<WorkflowDraftResponse>("/ai/workflow-drafts", accessToken, {
         method: "POST",
         body: JSON.stringify({ workspace_id: workspace.id, prompt: requestPrompt, max_drafts: 1, ai_disclosure_accepted: true }),
@@ -88,11 +97,14 @@ export default function AIWorkflowComposerPage() {
       });
       if (result.state === "needs_clarification") {
         setClarification(result);
+        setClarificationAnswers(answersForNextRequest);
         setFollowUp("");
         return;
       }
       if (result.state === "unsupported") {
         setClarification(null);
+        setClarificationAnswers([]);
+        setFollowUp("");
         setUnsupported(result);
         return;
       }
@@ -115,6 +127,8 @@ export default function AIWorkflowComposerPage() {
         body: JSON.stringify({ workspace_id: workspace.id, name: result.name, definition: { nodes: [], connections: [] } }),
       });
       setClarification(null);
+      setClarificationAnswers([]);
+      setFollowUp("");
       router.push(`/workflows/${workflow.id}?aiDraft=${encodeURIComponent(token)}`);
     } catch (requestError) {
       if (handoffStorageKey) {
@@ -139,16 +153,17 @@ export default function AIWorkflowComposerPage() {
         <div className="ai-composer-intro"><span className="ai-composer-symbol" aria-hidden="true">✳</span><p className="section-label">Start with the outcome</p><h1>What should your workflow take care of?</h1><p>Describe the steps in plain language. Sturdy-v1 will prepare a draft you can review and edit in the canvas.</p></div>
         <form className="ai-composer-form" onSubmit={buildWorkflow}>
           <label htmlFor="ai-workflow-prompt">Describe the workflow you want to build</label>
-          <textarea id="ai-workflow-prompt" maxLength={2000} rows={6} value={prompt} onChange={(event) => { setPrompt(event.target.value); setUnsupported(null); }} placeholder='When I run this workflow, set the value to "Ready for review"…' required />
-          <div className="ai-composer-form-meta"><span>Be specific about the trigger, information, and outcome.</span><span>{prompt.length}/2000</span></div>
-          <div className="ai-example-chips" aria-label="Example prompts">{examples.map((example) => <button key={example} type="button" onClick={() => setPrompt(example)}>{example}</button>)}</div>
+          <textarea id="ai-workflow-prompt" maxLength={MAX_AI_PROMPT_LENGTH} rows={6} value={prompt} onChange={(event) => { setPrompt(event.target.value); setUnsupported(null); setClarification(null); setClarificationAnswers([]); setFollowUp(""); }} placeholder='When I run this workflow, set the value to "Ready for review"…' required />
+          <div className="ai-composer-form-meta"><span>Be specific about the trigger, information, and outcome.</span><span>{prompt.length}/{MAX_AI_PROMPT_LENGTH}</span></div>
+          <div className="ai-example-chips" aria-label="Example prompts">{examples.map((example) => <button key={example} type="button" onClick={() => { setPrompt(example); setClarification(null); setClarificationAnswers([]); setFollowUp(""); setUnsupported(null); }}>{example}</button>)}</div>
           <label className="ai-composer-consent"><input type="checkbox" checked={disclosureAccepted} onChange={(event) => setDisclosureAccepted(event.target.checked)} /><span>I understand my prompt is processed by an external AI service. I won’t include credentials or sensitive personal data.</span></label>
           {error && <div className="inline-alert" role="alert">{error}</div>}
           {clarification && <section className="ai-composer-result ai-composer-clarification" role="status">
             <strong>One more detail is needed</strong><p>{clarification.message}</p>
             <ul>{clarification.questions.map((question) => <li key={question}>{question}</li>)}</ul>
             <label htmlFor="ai-workflow-follow-up">Your answer</label>
-            <textarea id="ai-workflow-follow-up" value={followUp} onChange={(event) => setFollowUp(event.target.value)} maxLength={1000} rows={3} placeholder="Add the detail Sturdy needs…" />
+            <textarea id="ai-workflow-follow-up" value={followUp} onChange={(event) => setFollowUp(event.target.value)} maxLength={followUpRemaining} rows={3} placeholder="Add the detail Sturdy needs…" />
+            <span className="ai-composer-follow-up-limit">{followUp.length} entered; {followUpRemaining} characters remain in the full request. Previous answers are retained.</span>
           </section>}
           {unsupported && <section className="ai-composer-result ai-composer-unsupported" role="status">
             <strong>No workflow was created</strong><p>{unsupported.message}</p>
@@ -162,7 +177,7 @@ export default function AIWorkflowComposerPage() {
             {statusCheckFailed && <button type="button" onClick={() => { setLoading(true); setStatusCheckFailed(false); setStatusRetryCount((count) => count + 1); }}>Check again</button>}
             <Link href="/workflows">Open the workflow builder</Link>
           </div>}
-          <button className="button button-primary ai-composer-submit" type="submit" disabled={loading || creating || !workspace || !status?.available || !prompt.trim() || !disclosureAccepted || Boolean(clarification && !followUp.trim())}>{requestPhase === "drafting" ? "Preparing your draft…" : requestPhase === "opening" ? "Opening your canvas…" : loading ? "Checking availability…" : clarification ? "Answer and build" : unsupported ? "Try a supported request" : "Build workflow"}<span aria-hidden="true">↗</span></button>
+          <button className="button button-primary ai-composer-submit" type="submit" disabled={loading || creating || !workspace || !status?.available || !prompt.trim() || !disclosureAccepted || Boolean(clarification && (!followUp.trim() || followUpRemaining === 0 || clarificationPromptPrefix.length + followUp.trim().length > MAX_AI_PROMPT_LENGTH))}>{requestPhase === "drafting" ? "Preparing your draft…" : requestPhase === "opening" ? "Opening your canvas…" : loading ? "Checking availability…" : clarification ? "Answer and build" : unsupported ? "Try a supported request" : "Build workflow"}<span aria-hidden="true">↗</span></button>
         </form>
       </section>
       <aside className="ai-composer-aside">

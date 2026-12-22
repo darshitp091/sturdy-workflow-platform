@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { apiRequest, downloadSupportAttachment, type SupportAttachment, type Workspace, uploadSupportAttachment } from "@/lib/api";
+import { SUPPORT_PREFILL_EVENT, SUPPORT_PREFILL_STORAGE_KEY } from "@/lib/support-prefill";
 
 type SupportTicket = {
   id: string;
@@ -76,28 +77,30 @@ export default function SupportPage() {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    let prefill: unknown = null;
-    try {
-      const saved = sessionStorage.getItem("sturdy:copilot-support-prefill");
-      if (saved) {
-        sessionStorage.removeItem("sturdy:copilot-support-prefill");
-        prefill = JSON.parse(saved);
+    const consumePrefill = () => {
+      let saved: string | null;
+      try {
+        saved = sessionStorage.getItem(SUPPORT_PREFILL_STORAGE_KEY);
+      } catch {
+        return;
       }
-    } catch {
-      return;
-    }
-    if (!prefill || typeof prefill !== "object") return;
-    const request = prefill as { subject?: unknown; message?: unknown };
-    if (typeof request.subject === "string" && typeof request.message === "string") {
-      const subject = request.subject.slice(0, 160);
-      const message = request.message.slice(0, 10000);
-      const timer = window.setTimeout(() => {
-        setSubject(subject);
-        setNewTicketMessage(message);
+      if (!saved) return;
+      try {
+        const prefill: unknown = JSON.parse(saved);
+        sessionStorage.removeItem(SUPPORT_PREFILL_STORAGE_KEY);
+        if (!prefill || typeof prefill !== "object") return;
+        const request = prefill as { subject?: unknown; message?: unknown };
+        if (typeof request.subject !== "string" || typeof request.message !== "string") return;
+        setSubject(request.subject.slice(0, 160));
+        setNewTicketMessage(request.message.slice(0, 10000));
         setNotice("Review this prepared request and submit it when you’re ready.");
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
+      } catch {
+        try { sessionStorage.removeItem(SUPPORT_PREFILL_STORAGE_KEY); } catch { /* browser storage may be unavailable */ }
+      }
+    };
+    consumePrefill();
+    window.addEventListener(SUPPORT_PREFILL_EVENT, consumePrefill);
+    return () => window.removeEventListener(SUPPORT_PREFILL_EVENT, consumePrefill);
   }, []);
 
   useEffect(() => {

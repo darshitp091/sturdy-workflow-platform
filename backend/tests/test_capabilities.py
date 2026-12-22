@@ -78,10 +78,10 @@ def test_workflow_definition_rejects_unknown_nodes_and_uncontracted_config() -> 
         })
 
 
-def test_workflow_definition_rejects_bad_ports_duplicate_edges_cycles_and_fan_in() -> None:
+def test_workflow_definition_rejects_bad_ports_duplicate_edges_cycles_and_unsupported_fan_in() -> None:
     trigger = _node("trigger.manual")
     first = _node("action.set", {"value": "a"})
-    second = _node("action.set", {"value": "b"})
+    second = _node("action.slack.send_message", {"connection_record_id": "", "channel": "C0123456789", "text": "b"})
     trigger_id = trigger["id"]
     first_id = first["id"]
     second_id = second["id"]
@@ -261,3 +261,6 @@ def test_workspace_capability_route_omits_account_identifiers(monkeypatch: pytes
 
     assert result["nodes"]
     assert "connection_record_id" not in str(result)
+    edit_fields = next(node for node in result["nodes"] if node["type"] == "action.set")
+    assert edit_fields["allow_multiple_inputs"] is True
+    assert edit_fields["join_semantics"] == "wait_for_all_parent_outputs"

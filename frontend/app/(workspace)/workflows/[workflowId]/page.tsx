@@ -13,8 +13,9 @@ import { apiRequest, normalizeWorkflowDefinition, type Execution, type Execution
 import { applyNodeCapabilities, matchesNodeSearch, nodeCategories, suggestNodeSearch, workflowNodeCatalog, type NodeAvailability, type NodeCategory, type WorkflowNodeCatalogItem } from "@/lib/workflow-node-catalog";
 
 const emptyDefinition: WorkflowDefinition = { nodes: [], connections: [] };
-const canvasWidth = 1480;
-const canvasHeight = 900;
+const MIN_CANVAS_WIDTH = 1480;
+const MIN_CANVAS_HEIGHT = 900;
+const MAX_CANVAS_DIMENSION = 20000;
 const nodeWidth = 244;
 const nodeHeight = 112;
 const coreNodeTypes = new Set(["trigger.manual", "action.set"]);
@@ -252,6 +253,8 @@ export default function WorkflowEditorPage() {
   const recentNodeTypesRef = useRef<string[]>([]);
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
   const [definition, setDefinition] = useState<WorkflowDefinition>(emptyDefinition);
+  const canvasWidth = Math.max(MIN_CANVAS_WIDTH, ...definition.nodes.map((node) => Math.ceil(node.position_x + nodeWidth + 120)));
+  const canvasHeight = Math.max(MIN_CANVAS_HEIGHT, ...definition.nodes.map((node) => Math.ceil(node.position_y + nodeHeight + 80)));
   const [versions, setVersions] = useState<{ id: string; version_number: number; created_at: string }[]>([]);
   const [connections, setConnections] = useState<WorkspaceConnection[]>([]);
   const [canManageConnections, setCanManageConnections] = useState(false);
@@ -710,8 +713,8 @@ export default function WorkflowEditorPage() {
         ...(type === "action.google_sheets.append_row" ? { spreadsheet_id: "", range: "Sheet1!A1", values: [""] } : {}),
         ...(type === "action.slack.send_message" ? { channel: "", text: "" } : {}),
       },
-      position_x: Math.max(24, Math.min(canvasWidth - nodeWidth - 52, x)),
-      position_y: Math.max(24, Math.min(canvasHeight - nodeHeight - 24, y)),
+      position_x: Math.max(24, Math.min(MAX_CANVAS_DIMENSION - nodeWidth - 52, x)),
+      position_y: Math.max(24, Math.min(MAX_CANVAS_DIMENSION - nodeHeight - 24, y)),
     };
     const isTrigger = type.startsWith("trigger.");
     setDefinition((current) => ({
@@ -799,8 +802,8 @@ export default function WorkflowEditorPage() {
   }
 
   function moveNode(id: string, x: number, y: number) {
-    const nextX = Math.max(24, Math.min(canvasWidth - nodeWidth - 52, Math.round(x / 10) * 10));
-    const nextY = Math.max(24, Math.min(canvasHeight - nodeHeight - 24, Math.round(y / 10) * 10));
+    const nextX = Math.max(24, Math.min(MAX_CANVAS_DIMENSION - nodeWidth - 52, Math.round(x / 10) * 10));
+    const nextY = Math.max(24, Math.min(MAX_CANVAS_DIMENSION - nodeHeight - 24, Math.round(y / 10) * 10));
     setDefinition((current) => ({
       ...current,
       nodes: current.nodes.map((node) => node.id === id ? { ...node, position_x: nextX, position_y: nextY } : node),
@@ -930,9 +933,9 @@ export default function WorkflowEditorPage() {
       <section className="canvas-stage" aria-label="Workflow canvas">
         <div className="canvas-toolbar"><div><strong>Workflow canvas</strong><span>Version {workflow.current_version?.version_number ?? versions[0]?.version_number ?? "Draft"}</span></div><button className="canvas-fit-button" type="button" onClick={() => canvasRef.current?.scrollTo({ left: 0, top: 0, behavior: "smooth" })}>Fit canvas</button></div>
         <div className="editor-canvas" onDragEnter={allowNodeDrop} onDragOver={allowNodeDrop} onDrop={dropNode}>
-          <div className="canvas-plane" ref={canvasRef}>
+          <div className="canvas-plane" ref={canvasRef} style={{ width: canvasWidth, height: canvasHeight }}>
             <div className="canvas-grid" aria-hidden="true" />
-            <svg className="workflow-connections" viewBox={`0 0 ${canvasWidth} ${canvasHeight}`} aria-hidden="true">
+            <svg className="workflow-connections" viewBox={`0 0 ${canvasWidth} ${canvasHeight}`} style={{ width: canvasWidth, height: canvasHeight }} aria-hidden="true">
               <defs><marker id="workflow-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 10 5 0 10z" /></marker></defs>
               {definition.connections.map((connection, index) => {
                 const source = nodesById.get(connection.source);

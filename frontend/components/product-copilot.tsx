@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { useAuth } from "@/components/auth-provider";
 import { apiRequest, type ProductCopilotResponse, type ProductCopilotStatus, type SturdyAIStatus, type Workspace } from "@/lib/api";
+import { SUPPORT_PREFILL_EVENT, SUPPORT_PREFILL_STORAGE_KEY } from "@/lib/support-prefill";
 
 const allowedRoutes: Record<string, { path: string; label: string; requiresAuth: boolean }> = {
   product: { path: "/product", label: "Product", requiresAuth: false },
@@ -94,8 +95,9 @@ export function ProductCopilot({ surface }: ProductCopilotProps) {
     activeRequest.current = controller;
     setSending(true);
     setError("");
+    const submittedPrompt = prompt.trim();
     try {
-      const requestBody = { prompt: prompt.trim(), ai_disclosure_accepted: true };
+      const requestBody = { prompt: submittedPrompt, ai_disclosure_accepted: true };
       const response = surface === "public"
         ? await apiRequest<ProductCopilotResponse>("/ai/public-help", undefined, {
           method: "POST",
@@ -108,7 +110,7 @@ export function ProductCopilot({ surface }: ProductCopilotProps) {
           signal: controller.signal,
         });
       setResult(response);
-      setPrompt("");
+      setPrompt((current) => current === submittedPrompt ? "" : current);
     } catch (requestError) {
       if (!controller.signal.aborted) setError(requestError instanceof Error ? requestError.message : "Sturdy-v1 couldn’t answer just now. Try again.");
     } finally {
@@ -130,7 +132,8 @@ export function ProductCopilot({ surface }: ProductCopilotProps) {
   function reviewSupportPrefill() {
     if (!result?.support_prefill) return;
     try {
-      sessionStorage.setItem("sturdy:copilot-support-prefill", JSON.stringify(result.support_prefill));
+      sessionStorage.setItem(SUPPORT_PREFILL_STORAGE_KEY, JSON.stringify(result.support_prefill));
+      window.dispatchEvent(new Event(SUPPORT_PREFILL_EVENT));
     } catch {
       setError("Could not prepare the support form in this browser. You can still open Support and write your request there.");
       return;

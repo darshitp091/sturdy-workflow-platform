@@ -385,6 +385,59 @@ def test_ai_returns_unsupported_without_partial_graph_for_unconfigured_apps(monk
     assert "payload" not in observed
 
 
+def test_requested_app_scan_ignores_fixed_text_values_but_keeps_app_requests() -> None:
+    literal_prompt = 'When I run this workflow, set the value to "Gmail".'
+    app_prompt = "When I run this workflow, send a message through Gmail."
+
+    assert ai_workflows._requested_apps(literal_prompt, []) == []
+    assert ai_workflows._requested_apps(app_prompt, [])
+
+
+def test_missing_requested_app_feedback_returns_unsupported_after_repair(monkeypatch: pytest.MonkeyPatch) -> None:
+    incomplete_graph = {
+        "state": "ready",
+        "message": "I prepared the steps.",
+        "name": "Slack notification",
+        "summary": "",
+        "nodes": [
+            {"key": "start", "type": "trigger.manual", "config": {}},
+            {"key": "set", "type": "action.set", "config": {"value": "ready"}},
+        ],
+        "connections": [{"source": "start", "target": "set", "source_handle": "out", "target_handle": "in"}],
+    }
+    install_workspace_and_ai_mocks(monkeypatch, [json.dumps(incomplete_graph), json.dumps(incomplete_graph)])
+    monkeypatch.setattr(ai_workflows, "restricted_egress_ready", lambda: True)
+
+    async def configured_slack_catalog() -> list[dict[str, object]]:
+        return [{
+            "provider": "slack",
+            "display_name": "Slack",
+            "connectable": True,
+            "workflow_ready": True,
+            "registered_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+            "runnable_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+            "integrations": [{"id": "test-integration", "display_name": "Sturdy Slack"}],
+        }]
+
+    monkeypatch.setattr(ai_workflows, "list_provider_catalog", configured_slack_catalog)
+
+    result = asyncio.run(ai_workflows.generate_workflow_drafts(
+        member_context(),
+        workspace_id=WORKSPACE_ID,
+        prompt='When I run this workflow, send a Slack message saying "Ready".',
+        max_drafts=1,
+        ai_disclosure_accepted=True,
+    ))
+
+    assert result["state"] == "unsupported"
+    assert "definition" not in result
+    assert any(step["app"] == "Slack" for step in result["unsupported_steps"])
+
+
+def test_validation_feedback_preserves_known_codes() -> None:
+    assert ai_workflows._validation_feedback_code("missing_requested_app") == "missing_requested_app"
+
+
 def test_ai_returns_targeted_clarification_without_graph(monkeypatch: pytest.MonkeyPatch) -> None:
     response = {
         "state": "needs_clarification",

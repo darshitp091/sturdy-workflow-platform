@@ -81,7 +81,8 @@ CORE_OPERATIONS = {
             "label": {"type": "string", "required": False, "max_length": 120},
             "value": {"type": "json", "required": False},
         },
-        "allow_multiple_inputs": False,
+        "allow_multiple_inputs": True,
+        "join_semantics": "wait_for_all_parent_outputs",
         "entrypoint": False,
     },
 }
@@ -157,6 +158,8 @@ def validate_node_config(node_type: str, config: Any, *, require_required: bool 
         if field_type == "string" and not isinstance(value, str):
             raise ValueError(f"Node setting '{key}' must be text.")
         if field_type == "uuid":
+            if value == "" and not require_required:
+                continue
             try:
                 UUID(value)
             except (ValueError, TypeError, AttributeError) as error:

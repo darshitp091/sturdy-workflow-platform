@@ -212,6 +212,8 @@ def build_node_capabilities(
             "input_ports": [dict(port) for port in contract["input_ports"]],
             "output_ports": [dict(port) for port in contract["output_ports"]],
             "required_output_ports": list(contract["required_output_ports"]),
+            "allow_multiple_inputs": contract.get("allow_multiple_inputs") is True,
+            "join_semantics": contract.get("join_semantics"),
             "required_fields": [field for field in contract["required_fields"] if field != "connection_record_id"],
             "connection_required": "connection_record_id" in contract["config_schema"],
             "ai_config_fields": list(contract["ai_config_fields"]),
