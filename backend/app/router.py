@@ -69,7 +69,15 @@ from app.support import (
 )
 from app.service_store import admin_supabase_request
 from app.supabase_client import supabase_request
-from worker.runner import MAX_INPUT_BYTES, PROVIDER_OPERATIONS, validate_provider_config
+from worker.runner import (
+    DATA_OPERATIONS,
+    MAX_INPUT_BYTES,
+    PROVIDER_OPERATIONS,
+    REPLAYABLE_NODE_TYPES,
+    WORKFLOW_NODE_TYPES,
+    validate_data_config,
+    validate_provider_config,
+)
 
 router = APIRouter()
 
@@ -984,7 +992,7 @@ async def list_execution_steps(
         node = node_by_id.get(step.get("node_id"))
         node_type = str(node.get("type", "")) if node else ""
         node_config = node.get("config") if node and isinstance(node.get("config"), dict) else {}
-        replayable = step.get("status") == "failed" and bool(node) and node_type in {"action.set", *PROVIDER_OPERATIONS}
+        replayable = step.get("status") == "failed" and bool(node) and node_type in REPLAYABLE_NODE_TYPES
         if node_type in PROVIDER_OPERATIONS and not restricted_egress_ready():
             replayable = False
         enriched_steps.append({
@@ -1044,13 +1052,19 @@ async def execute_workflow(
                 raise HTTPException(status_code=422, detail=str(error)) from error
     unsupported_types = sorted({
         node.type for node in definition.nodes
-        if node.type not in {"trigger.manual", "action.set", *PROVIDER_OPERATIONS}
+        if node.type not in WORKFLOW_NODE_TYPES
     })
     if unsupported_types:
         raise HTTPException(
             status_code=422,
             detail="This execution build does not support one or more workflow operations.",
         )
+    for node in definition.nodes:
+        if node.type in DATA_OPERATIONS:
+            try:
+                validate_data_config(node.type, node.config)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
 
     created = await supabase_request(
         "rest/v1/rpc/create_workflow_execution",
@@ -1171,7 +1185,7 @@ async def replay_execution_step(
     if not node_rows:
         raise HTTPException(status_code=409, detail="The failed step is not available in its saved workflow version.")
     node = node_rows[0]
-    if node.get("type") not in {"action.set", *PROVIDER_OPERATIONS}:
+    if node.get("type") not in REPLAYABLE_NODE_TYPES:
         raise HTTPException(status_code=409, detail="This type of step cannot be replayed on its own.")
     if node.get("type") in PROVIDER_OPERATIONS:
         if not restricted_egress_ready():

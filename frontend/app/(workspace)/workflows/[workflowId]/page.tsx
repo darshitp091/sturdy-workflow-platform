@@ -18,7 +18,14 @@ const MIN_CANVAS_HEIGHT = 900;
 const MAX_CANVAS_DIMENSION = 20000;
 const nodeWidth = 244;
 const nodeHeight = 112;
-const coreNodeTypes = new Set(["trigger.manual", "action.set"]);
+const coreNodeTypes = new Set([
+  "trigger.manual",
+  "action.set",
+  "logic.filter",
+  "data.sort",
+  "data.limit",
+  "data.rename_fields",
+]);
 const appNodeTemplates = new Map(workflowNodeCatalog.filter((node) => node.category === "Apps").map((node) => [node.type, node]));
 const nonAppNodeCatalog = workflowNodeCatalog.filter((node) => node.category !== "Apps");
 const availabilityLabel: Record<NodeAvailability, string> = {
@@ -100,7 +107,8 @@ function nodeSubgroup(node: WorkflowNodeCatalogItem): string {
   }
   if (node.category === "Triggers") return node.type === "trigger.manual" ? "Manual start" : "Events and schedules";
   if (node.category === "Logic & Control") {
-    if (["logic.if", "logic.switch", "logic.filter"].includes(node.type)) return "Branches and conditions";
+    if (node.type === "logic.filter") return "Filter records";
+    if (["logic.if", "logic.switch"].includes(node.type)) return "Branches and conditions";
     if (["logic.merge", "logic.loop", "logic.aggregate"].includes(node.type)) return "Items and batches";
     return "Pauses and outcomes";
   }
@@ -144,6 +152,43 @@ function runtimeNodeStatus(step: ExecutionStep | undefined): "idle" | "running" 
   return "idle";
 }
 
+function validateDataNode(node: WorkflowNode): string[] {
+  const config = node.config;
+  if (node.type === "logic.filter") {
+    const errors: string[] = [];
+    const operator = config.operator;
+    const valueOperators = ["equals", "not_equals", "contains"];
+    if (typeof config.field !== "string" || !config.field.trim() || config.field.length > 120) errors.push("Enter a field name to filter (up to 120 characters).");
+    if (typeof operator !== "string" || ![...valueOperators, "exists", "not_exists"].includes(operator)) {
+      errors.push("Choose a supported filter condition.");
+    } else if (valueOperators.includes(operator)) {
+      if (typeof config.value !== "string" || config.value.length > 2000) errors.push("Enter a text value up to 2,000 characters.");
+    } else if ("value" in config) {
+      errors.push("Remove the value for an exists condition.");
+    }
+    return errors;
+  }
+  if (node.type === "data.sort") {
+    const errors: string[] = [];
+    if (typeof config.field !== "string" || !config.field.trim() || config.field.length > 120) errors.push("Enter a field name to sort by (up to 120 characters).");
+    if (config.direction !== "asc" && config.direction !== "desc") errors.push("Choose ascending or descending order.");
+    return errors;
+  }
+  if (node.type === "data.limit") {
+    return typeof config.limit === "number" && Number.isInteger(config.limit) && config.limit >= 0 && config.limit <= 1000
+      ? []
+      : ["Enter a whole-number item limit from 0 to 1,000."];
+  }
+  if (node.type === "data.rename_fields") {
+    const sourceField = config.source_field;
+    const targetField = config.target_field;
+    if (typeof sourceField !== "string" || !sourceField.trim() || sourceField.length > 120) return ["Enter the current field name (up to 120 characters)."];
+    if (typeof targetField !== "string" || !targetField.trim() || targetField.length > 120) return ["Enter the new field name (up to 120 characters)."];
+    return sourceField.trim() === targetField.trim() ? ["The current and new field names must be different."] : [];
+  }
+  return [];
+}
+
 function validateDefinition(
   definition: WorkflowDefinition,
   runnableNodeTypes: Set<string>,
@@ -164,6 +209,7 @@ function validateDefinition(
     errors.push("This workflow contains a step that can’t run yet.");
   }
   for (const node of nodes) {
+    errors.push(...validateDataNode(node));
     const operation = providerNodeByType.get(node.type);
     if (!operation) continue;
     if (!runnableNodeTypes.has(node.type)) {
@@ -424,7 +470,9 @@ export default function WorkflowEditorPage() {
     try { savedHandoff = sessionStorage.getItem(key); } catch { savedHandoff = null; }
     aiBuildStartedFor.current = workflow.id;
     if (!savedHandoff) {
-      window.history.replaceState(window.history.state, "", window.location.pathname);
+      const currentUrl = new URL(window.location.href);
+      currentUrl.searchParams.delete("aiDraft");
+      window.history.replaceState(window.history.state, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
       window.setTimeout(() => {
         if (activeWorkflowId.current !== workflow.id) return;
         setAIBuildState("error");
@@ -709,6 +757,10 @@ export default function WorkflowEditorPage() {
       config: {
         label: title,
         ...(type === "action.set" ? { value: "" } : {}),
+        ...(type === "logic.filter" ? { field: "", operator: "equals", value: "" } : {}),
+        ...(type === "data.sort" ? { field: "", direction: "asc" } : {}),
+        ...(type === "data.limit" ? { limit: 100 } : {}),
+        ...(type === "data.rename_fields" ? { source_field: "", target_field: "" } : {}),
         ...(descriptor?.provider ? { connection_record_id: "" } : {}),
         ...(type === "action.google_sheets.append_row" ? { spreadsheet_id: "", range: "Sheet1!A1", values: [""] } : {}),
         ...(type === "action.slack.send_message" ? { channel: "", text: "" } : {}),
@@ -736,10 +788,15 @@ export default function WorkflowEditorPage() {
 
   function updateSelectedNode(key: string, value: unknown) {
     if (!selectedNode || aiBuildInProgress) return;
+    const config = { ...selectedNode.config, [key]: value };
+    if (selectedNode.type === "logic.filter" && key === "operator") {
+      if (value === "exists" || value === "not_exists") delete config.value;
+      else if (!("value" in config)) config.value = "";
+    }
     setDefinition((current) => ({
       ...current,
       nodes: current.nodes.map((node) => node.id === selectedNode.id
-        ? { ...node, config: { ...node.config, [key]: value } }
+        ? { ...node, config }
         : node),
     }));
     setNotice("");
@@ -1022,6 +1079,32 @@ export default function WorkflowEditorPage() {
           <p className="node-type-caption">{selectedProvider?.title.split(" · ")[0] ?? selectedDescriptor?.category ?? "Workflow node"} <span>·</span> {availabilityLabel[selectedAvailability]}</p>
           <label className="node-field">Step name<input aria-label="Step name" value={nodeLabel(selectedNode)} onChange={(event) => updateSelectedNode("label", event.target.value)} /></label>
           {selectedNode.type === "action.set" && <label className="node-field">Value to return<textarea aria-label="Value to return" value={String(selectedNode.config.value ?? "")} onChange={(event) => updateSelectedNode("value", event.target.value)} placeholder="Text to pass to the next step" rows={4} /></label>}
+          {selectedNode.type === "logic.filter" && <>
+            <p className="muted-copy">Input must be a list of records. Text comparisons are case-sensitive.</p>
+            <label className="node-field">Field name<input aria-label="Filter field name" value={String(selectedNode.config.field ?? "")} onChange={(event) => updateSelectedNode("field", event.target.value)} placeholder="status" /></label>
+            <label className="node-field">Condition<select aria-label="Filter condition" value={String(selectedNode.config.operator ?? "equals")} onChange={(event) => updateSelectedNode("operator", event.target.value)}>
+              <option value="equals">Equals</option>
+              <option value="not_equals">Does not equal</option>
+              <option value="contains">Contains text</option>
+              <option value="exists">Field exists</option>
+              <option value="not_exists">Field does not exist</option>
+            </select></label>
+            {["equals", "not_equals", "contains"].includes(String(selectedNode.config.operator ?? "equals")) && <label className="node-field">Value<input aria-label="Filter value" value={String(selectedNode.config.value ?? "")} onChange={(event) => updateSelectedNode("value", event.target.value)} /></label>}
+          </>}
+          {selectedNode.type === "data.sort" && <>
+            <p className="muted-copy">Input must be a list of records. Values in the sort field must share one type.</p>
+            <label className="node-field">Field name<input aria-label="Sort field name" value={String(selectedNode.config.field ?? "")} onChange={(event) => updateSelectedNode("field", event.target.value)} placeholder="created_at" /></label>
+            <label className="node-field">Order<select aria-label="Sort order" value={String(selectedNode.config.direction ?? "asc")} onChange={(event) => updateSelectedNode("direction", event.target.value)}><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
+          </>}
+          {selectedNode.type === "data.limit" && <>
+            <p className="muted-copy">Input must be a list. Items after the limit are discarded.</p>
+            <label className="node-field">Maximum items<input aria-label="Maximum items" type="number" min="0" max="1000" step="1" value={String(selectedNode.config.limit ?? 100)} onChange={(event) => updateSelectedNode("limit", Number(event.target.value))} /></label>
+          </>}
+          {selectedNode.type === "data.rename_fields" && <>
+            <p className="muted-copy">Input must be an object or a list of objects. Existing target fields are never overwritten.</p>
+            <label className="node-field">Current field<input aria-label="Current field name" value={String(selectedNode.config.source_field ?? "")} onChange={(event) => updateSelectedNode("source_field", event.target.value)} /></label>
+            <label className="node-field">New field<input aria-label="New field name" value={String(selectedNode.config.target_field ?? "")} onChange={(event) => updateSelectedNode("target_field", event.target.value)} /></label>
+          </>}
           {selectedNode.type === "ai.model" && <>
             <label className="node-field">AI provider<select aria-label="AI provider" value={String(selectedNode.config.provider ?? "")} onChange={(event) => updateSelectedNode("provider", event.target.value)}>
               <option value="">Choose a provider</option>

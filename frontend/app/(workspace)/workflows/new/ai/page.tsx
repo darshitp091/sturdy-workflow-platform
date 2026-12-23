@@ -72,7 +72,7 @@ export default function AIWorkflowComposerPage() {
     return () => { active = false; };
   }, [accessToken, statusRetryCount]);
 
-  async function buildWorkflow(event: FormEvent<HTMLFormElement>) {
+  async function generateWorkflowDrafts(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!accessToken || !workspace || !status?.available || !disclosureAccepted || !prompt.trim() || creating) return;
     if (clarification && (!followUp.trim() || clarificationPromptPrefix.length + followUp.trim().length > MAX_AI_PROMPT_LENGTH)) return;
@@ -151,7 +151,7 @@ export default function AIWorkflowComposerPage() {
     <div className="ai-composer-layout">
       <section className="ai-composer-main">
         <div className="ai-composer-intro"><span className="ai-composer-symbol" aria-hidden="true">✳</span><p className="section-label">Start with the outcome</p><h1>What should your workflow take care of?</h1><p>Describe the steps in plain language. Sturdy-v1 will prepare a draft you can review and edit in the canvas.</p></div>
-        <form className="ai-composer-form" onSubmit={buildWorkflow}>
+        <form className="ai-composer-form" onSubmit={generateWorkflowDrafts}>
           <label htmlFor="ai-workflow-prompt">Describe the workflow you want to build</label>
           <textarea id="ai-workflow-prompt" maxLength={MAX_AI_PROMPT_LENGTH} rows={6} value={prompt} onChange={(event) => { setPrompt(event.target.value); setUnsupported(null); setClarification(null); setClarificationAnswers([]); setFollowUp(""); }} placeholder='When I run this workflow, set the value to "Ready for review"…' required />
           <div className="ai-composer-form-meta"><span>Be specific about the trigger, information, and outcome.</span><span>{prompt.length}/{MAX_AI_PROMPT_LENGTH}</span></div>
@@ -193,7 +193,7 @@ export default function AIWorkflowComposerPage() {
           <p className="ai-composer-app-consent">If an available app needs a connection, review the draft first, then choose Connect on its canvas node and approve sign-in yourself. Your workspace may require an owner or admin to connect it.</p>
         </section>
         <section className="ai-composer-assurance"><h2>Draft first. You stay in control.</h2><ul><li>Only operations Sturdy can execute are allowed in drafts.</li><li>The canvas opens only after Sturdy returns a valid graph. Generated steps stay unsaved until you select Save version.</li><li>Nothing runs automatically; review and edit the draft on the canvas first.</li></ul></section>
-        <p className="ai-composer-disclosure">Sturdy-v1 is a Sturdy product label powered by AnyRouter and upstream models. Routing may change; generated output may be inaccurate, non-unique, or not copyright-cleared.</p>
+        <p className="ai-composer-disclosure">Sturdy-v1 is powered by the third-party AI provider configured for this deployment. Generated output may be inaccurate, non-unique, or not copyright-cleared.</p>
       </aside>
     </div>
   </div>;

@@ -28,8 +28,9 @@ def configured_settings() -> SimpleNamespace:
     return SimpleNamespace(
         support_ai_enabled=True,
         support_ai_api_key="server-only-test-key",
-        support_ai_api_url="https://anyrouter.dev/api/v1",
-        support_ai_model="anyrouter/free",
+        support_ai_api_url="https://bansos.gratis/v1",
+        support_ai_api_format="chat_completions",
+        support_ai_model="gpt-6.2-sol",
         execution_egress_enabled=False,
         egress_proxy_signing_key="",
         nango_api_key="",
@@ -55,7 +56,7 @@ class FakeResponse:
         self.content = content
 
     def json(self) -> dict[str, object]:
-        return {"choices": [{"message": {"content": self.content}}]}
+        return {"choices": [{"message": {"content": self.content}}], "output_text": self.content}
 
 
 class FakeClient:
@@ -103,9 +104,11 @@ def test_ai_status_is_workspace_scoped_and_lists_only_enabled_operations(monkeyp
     status = asyncio.run(ai_workflows.get_ai_status(member_context(), WORKSPACE_ID))
 
     assert status["assistant_name"] == "Sturdy-v1"
-    assert status["provider"] == "AnyRouter"
+    assert status["provider"] == "OpenAI-compatible API"
     assert status["available"] is True
-    assert {operation["type"] for operation in status["operations"]} == {"trigger.manual", "action.set"}
+    assert {operation["type"] for operation in status["operations"]} == {
+        "trigger.manual", "action.set", "logic.filter", "data.sort", "data.limit", "data.rename_fields",
+    }
 
 
 def test_ai_disabled_message_does_not_expose_internal_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,7 +191,8 @@ def test_ai_status_returns_only_safe_configured_app_capabilities(monkeypatch: py
         },
     ]
     assert {operation["type"] for operation in status["operations"]} == {
-        "trigger.manual", "action.set", "action.slack.send_message",
+        "trigger.manual", "action.set", "logic.filter", "data.sort", "data.limit", "data.rename_fields",
+        "action.slack.send_message",
     }
     assert "private-nango-integration-key" not in str(status)
     assert "private-account-id" not in str(status)
@@ -229,17 +233,12 @@ def test_ai_workflow_draft_is_sanitized_validated_and_not_saved_or_executed(monk
     payload = observed["payload"]
     request_text = str(payload["messages"][-1]["content"])
     definition = result["definition"]
-    assert observed["url"] == ai_workflows.ANYROUTER_CHAT_COMPLETIONS_URL
+    assert observed["url"] == "https://bansos.gratis/v1/chat/completions"
     assert payload["response_format"] == {"type": "json_object"}
-    assert payload["provider"] == {
-        "require_parameters": True,
-        "require_params": ["response_format", "reasoning_effort"],
-        "max_price": {"prompt": 0, "completion": 0},
-    }
-    assert payload["reasoning_effort"] == "none"
     assert payload["max_tokens"] == 5400
+    assert payload["model"] == "gpt-6.2-sol"
     assert observed["headers"]["Authorization"] == "Bearer server-only-test-key"
-    assert observed["headers"]["HTTP-Referer"] == "https://www.usesturdy.online"
+    assert "HTTP-Referer" not in observed["headers"]
     assert "sk-secret-value" not in request_text
     assert "member@example.com" not in request_text
     assert "private.test" not in request_text
@@ -249,6 +248,113 @@ def test_ai_workflow_draft_is_sanitized_validated_and_not_saved_or_executed(monk
     assert result["state"] == "ready"
     assert result["auto_saved"] is False
     assert result["auto_executed"] is False
+
+
+def test_ai_workflow_supports_the_configured_responses_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = {
+        "state": "ready",
+        "message": "I drafted a simple value-setting workflow.",
+        "name": "Prepare a lead note",
+        "summary": "Create a reviewable manual workflow.",
+        "nodes": [
+            {"key": "start", "type": "trigger.manual", "config": {"label": "When I run this"}},
+            {"key": "set_note", "type": "action.set", "config": {"label": "Set lead note", "value": "New lead received"}},
+        ],
+        "connections": [{"source": "start", "target": "set_note", "source_handle": "out", "target_handle": "in"}],
+    }
+    observed = install_workspace_and_ai_mocks(monkeypatch, json.dumps(response))
+    settings = configured_settings()
+    settings.support_ai_api_format = "responses"
+    monkeypatch.setattr(ai_workflows, "get_settings", lambda: settings)
+    monkeypatch.setattr(ai_workflows, "restricted_egress_ready", lambda: False)
+
+    result = asyncio.run(ai_workflows.generate_workflow_drafts(
+        member_context(),
+        workspace_id=WORKSPACE_ID,
+        prompt="Set this note.",
+        max_drafts=1,
+        ai_disclosure_accepted=True,
+    ))
+
+    payload = observed["payload"]
+    assert observed["url"] == "https://bansos.gratis/v1/responses"
+    assert payload["model"] == "gpt-6.2-sol"
+    assert payload["instructions"]
+    assert payload["input"] == [{"role": "user", "content": "Set this note."}]
+    assert payload["max_output_tokens"] == 5400
+    assert payload["text"]["format"] == {"type": "json_object"}
+    assert "messages" not in payload
+    assert result["state"] == "ready"
+    assert result["auto_saved"] is False
+    assert result["auto_executed"] is False
+
+
+def test_ai_workflow_draft_supports_validated_data_operations(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = {
+        "state": "ready",
+        "message": "Review the incoming records before saving this draft.",
+        "name": "Prepare ready records",
+        "summary": "Filter and shape incoming records before review.",
+        "nodes": [
+            {"key": "start", "type": "trigger.manual", "config": {"label": "When I run this"}},
+            {"key": "filter", "type": "logic.filter", "config": {"label": "Keep ready records", "field": "status", "operator": "equals", "value": "ready"}},
+            {"key": "sort", "type": "data.sort", "config": {"label": "Sort by score", "field": "score", "direction": "desc"}},
+            {"key": "limit", "type": "data.limit", "config": {"label": "Keep the top records", "limit": 10}},
+            {"key": "rename", "type": "data.rename_fields", "config": {"label": "Rename the person field", "source_field": "name", "target_field": "person"}},
+        ],
+        "connections": [
+            {"source": "start", "target": "filter", "source_handle": "out", "target_handle": "in"},
+            {"source": "filter", "target": "sort", "source_handle": "out", "target_handle": "in"},
+            {"source": "sort", "target": "limit", "source_handle": "out", "target_handle": "in"},
+            {"source": "limit", "target": "rename", "source_handle": "out", "target_handle": "in"},
+        ],
+    }
+    install_workspace_and_ai_mocks(monkeypatch, json.dumps(response))
+    monkeypatch.setattr(ai_workflows, "restricted_egress_ready", lambda: False)
+
+    result = asyncio.run(ai_workflows.generate_workflow_drafts(
+        member_context(),
+        workspace_id=WORKSPACE_ID,
+        prompt="Filter ready incoming records, sort by score, keep the top ten, and rename name to person.",
+        max_drafts=1,
+        ai_disclosure_accepted=True,
+    ))
+
+    definition = result["definition"]
+    assert [node["type"] for node in definition["nodes"]] == [
+        "trigger.manual", "logic.filter", "data.sort", "data.limit", "data.rename_fields",
+    ]
+    assert definition["nodes"][3]["config"]["limit"] == 10
+    assert result["auto_saved"] is False
+    assert result["auto_executed"] is False
+
+
+def test_ai_workflow_rejects_invalid_data_operation_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = {
+        "state": "ready",
+        "message": "Here is a draft.",
+        "name": "Filter records",
+        "summary": "Filter records by status.",
+        "nodes": [
+            {"key": "start", "type": "trigger.manual", "config": {}},
+            {"key": "filter", "type": "logic.filter", "config": {"field": "status", "operator": "matches_regex", "value": "ready"}},
+        ],
+        "connections": [{"source": "start", "target": "filter", "source_handle": "out", "target_handle": "in"}],
+    }
+    install_workspace_and_ai_mocks(monkeypatch, json.dumps(response))
+    monkeypatch.setattr(ai_workflows, "restricted_egress_ready", lambda: False)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(ai_workflows.generate_workflow_drafts(
+            member_context(),
+            workspace_id=WORKSPACE_ID,
+            prompt="Filter records using a regular expression.",
+            max_drafts=1,
+            ai_disclosure_accepted=True,
+        ))
+
+    assert error.value.status_code == 502
+    assert error.value.status_code == 502
 
 
 def test_ai_draft_allows_only_registered_provider_operations_and_never_invents_connection_ids(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -809,3 +915,84 @@ def test_execution_route_refuses_provider_nodes_without_restricted_egress(monkey
         asyncio.run(api_router.execute_workflow(workflow_id, member_context()))
     assert error.value.status_code == 503
     assert "Restricted provider egress" in error.value.detail
+
+
+def test_execution_route_accepts_validated_data_operations(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.schemas import WorkflowDefinition
+
+    workflow_id = uuid4()
+    version_id = uuid4()
+    execution_id = uuid4()
+    trigger_id = str(uuid4())
+    limit_id = str(uuid4())
+    definition = WorkflowDefinition.model_validate({
+        "nodes": [
+            {"id": trigger_id, "type": "trigger.manual", "config": {}},
+            {"id": limit_id, "type": "data.limit", "config": {"limit": 10}},
+        ],
+        "connections": [{"source": trigger_id, "target": limit_id}],
+    }).model_dump(mode="json")
+    paths: list[str] = []
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> object:
+        paths.append(path)
+        if path == "rest/v1/workflows":
+            return [{"id": str(workflow_id), "current_version_id": str(version_id)}]
+        if path == "rest/v1/workflow_versions":
+            return [{"definition": definition}]
+        if path == "rest/v1/rpc/create_workflow_execution":
+            return [{"id": str(execution_id)}]
+        raise AssertionError(f"Unexpected request: {path}")
+
+    queued: list[object] = []
+
+    async def fake_threadpool(func: object, *args: object, **kwargs: object) -> object:
+        if func is api_router.get_execution_queue:
+            return object()
+        if func is api_router.enqueue_execution:
+            queued.extend(args)
+            return None
+        raise AssertionError("Unexpected threadpool function")
+
+    monkeypatch.setattr(api_router, "get_settings", lambda: SimpleNamespace(redis_url="redis://queue"))
+    monkeypatch.setattr(api_router, "run_in_threadpool", fake_threadpool)
+    monkeypatch.setattr(api_router, "supabase_request", fake_supabase_request)
+
+    result = asyncio.run(api_router.execute_workflow(workflow_id, member_context()))
+
+    assert result["status"] == "queued"
+    assert "rest/v1/rpc/create_workflow_execution" in paths
+    assert queued[-1] == execution_id
+
+
+def test_execution_route_rejects_invalid_data_operation_before_enqueue(monkeypatch: pytest.MonkeyPatch) -> None:
+    workflow_id = uuid4()
+    trigger_id = str(uuid4())
+    limit_id = str(uuid4())
+    definition = {
+        "nodes": [
+            {"id": trigger_id, "type": "trigger.manual", "config": {}},
+            {"id": limit_id, "type": "data.limit", "config": {"limit": 1.5}},
+        ],
+        "connections": [{"source": trigger_id, "target": limit_id}],
+    }
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> object:
+        if path == "rest/v1/workflows":
+            return [{"id": str(workflow_id), "current_version_id": str(uuid4())}]
+        if path == "rest/v1/workflow_versions":
+            return [{"definition": definition}]
+        raise AssertionError(f"Workflow should not be queued through {path}")
+
+    async def fake_threadpool(func: object, *args: object, **kwargs: object) -> object:
+        return object()
+
+    monkeypatch.setattr(api_router, "get_settings", lambda: SimpleNamespace(redis_url="redis://queue"))
+    monkeypatch.setattr(api_router, "run_in_threadpool", fake_threadpool)
+    monkeypatch.setattr(api_router, "supabase_request", fake_supabase_request)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(api_router.execute_workflow(workflow_id, member_context()))
+
+    assert error.value.status_code == 422
+    assert "invalid connections or settings" in error.value.detail.lower()

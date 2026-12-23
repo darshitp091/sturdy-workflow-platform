@@ -6,9 +6,9 @@ from uuid import UUID
 
 import httpx
 
-from app.config import get_settings
+from app.config import get_settings, supabase_admin_headers
 from app.egress_security import config_digest, create_execution_grant
-from worker.runner import MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, PROVIDER_OPERATIONS, validate_provider_config
+from worker.runner import MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, PROVIDER_OPERATIONS, REPLAYABLE_NODE_TYPES, validate_provider_config
 
 
 def _timestamp() -> str:
@@ -32,10 +32,7 @@ class WorkerStore:
         payload: Any = None,
         prefer: str | None = None,
     ) -> Any:
-        headers = {
-            "apikey": self.service_role_key,
-            "Authorization": f"Bearer {self.service_role_key}",
-        }
+        headers = supabase_admin_headers(self.service_role_key)
         if prefer:
             headers["Prefer"] = prefer
         try:
@@ -271,7 +268,7 @@ def run_execution(
         single_step = None
         if replay_node_id is not None:
             replay_node = next((node for node in definition.get("nodes", []) if node.get("id") == replay_node_id), None)
-            if replay_node is None or replay_node.get("type") not in {"action.set", *PROVIDER_OPERATIONS}:
+            if replay_node is None or replay_node.get("type") not in REPLAYABLE_NODE_TYPES:
                 raise RuntimeError("The failed workflow step is not available for replay.")
             definition = {"nodes": [replay_node], "connections": []}
             single_step = {"node_id": replay_node_id, "input": replay_input}

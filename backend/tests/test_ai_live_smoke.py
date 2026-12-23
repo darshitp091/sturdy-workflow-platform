@@ -1,37 +1,21 @@
 import asyncio
 import json
 import os
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 
+from app.ai_provider import extract_ai_response_content
 import app.ai_workflows as ai_workflows
 from app.auth import AuthContext
 
-FREE_STRUCTURED_MODELS = {
-    "anyrouter/free",
-    "nvidia/nemotron-3.5-lightning-30b-a3b",
-    "nvidia/nemotron-3-ultra-550b-a55b",
-    "openai/gpt-oss-20b",
-}
-
-
-@pytest.mark.skipif(os.getenv("RUN_LIVE_AI_SMOKE") != "1", reason="requires an explicit live AnyRouter smoke-test opt-in")
-def test_live_anyrouter_workflow_draft(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.skipif(os.getenv("RUN_LIVE_AI_SMOKE") != "1", reason="requires an explicit live AI provider smoke-test opt-in")
+def test_live_configured_provider_workflow_draft(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SUPPORT_AI_ENABLED", "true")
-    configured = ai_workflows.get_settings()
-    model = os.getenv("AI_SMOKE_MODEL", configured.support_ai_model)
-    if model not in FREE_STRUCTURED_MODELS:
-        pytest.fail("Live smoke test is restricted to listed, zero-priced structured-output models.")
-    if not configured.support_ai_api_key:
+    settings = ai_workflows.get_settings()
+    if not settings.support_ai_api_key or not settings.support_ai_model:
         pytest.fail("SUPPORT_AI_API_KEY is not configured in the backend environment.")
-    settings = SimpleNamespace(
-        support_ai_enabled=True,
-        support_ai_api_key=configured.support_ai_api_key,
-        support_ai_model=model,
-    )
     monkeypatch.setattr(ai_workflows, "get_settings", lambda: settings)
 
     async def allow_workspace_member(context: AuthContext, workspace_id: object) -> str:
@@ -61,12 +45,12 @@ def test_live_anyrouter_workflow_draft(monkeypatch: pytest.MonkeyPatch) -> None:
             response_metadata["status"] = response.status_code
             if response.status_code < 400:
                 body = response.json()
-                choice = (body.get("choices") or [{}])[0]
-                message = choice.get("message") or {}
-                content = message.get("content")
+                try:
+                    content = extract_ai_response_content(body, settings.support_ai_api_format)
+                except (ValueError, KeyError, IndexError, TypeError):
+                    content = ""
                 response_metadata.update({
                     "model": body.get("model"),
-                    "finish_reason": choice.get("finish_reason"),
                     "usage": body.get("usage"),
                     "content_is_json": isinstance(content, str) and _is_json(content),
                 })
@@ -93,9 +77,6 @@ def test_live_anyrouter_workflow_draft(monkeypatch: pytest.MonkeyPatch) -> None:
     except HTTPException as error:
         pytest.fail(f"{error.detail} (upstream metadata: {response_metadata})", pytrace=False)
 
-    usage = response_metadata.get("usage")
-    if not isinstance(usage, dict) or usage.get("cost") not in {0, "0", 0.0, "0.0"}:
-        pytest.fail("Live smoke response did not report zero-cost usage.", pytrace=False)
     if response_metadata.get("content_is_json") is not True:
         pytest.fail("Live smoke response was not a JSON workflow payload.", pytrace=False)
     assert result["state"] == "ready"

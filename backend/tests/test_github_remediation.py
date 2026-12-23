@@ -18,6 +18,38 @@ def remediation_settings(**overrides: object) -> SimpleNamespace:
     return SimpleNamespace(**values)
 
 
+def test_installation_token_signs_app_jwt_before_requesting_installation_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_key_pem = private_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("utf-8")
+    public_key_pem = private_key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    request: dict[str, object] = {}
+
+    def fake_github_request(method: str, path: str, token: str, *, payload: dict[str, object] | None = None) -> object:
+        request.update({"method": method, "path": path, "claims": jwt.decode(token, public_key_pem, algorithms=["RS256"]), "payload": payload})
+        return {"token": "test-installation-token"}
+
+    monkeypatch.setattr(remediation, "_github_request", fake_github_request)
+
+    token = remediation._installation_token(remediation_settings(github_app_private_key=private_key_pem))
+
+    assert token == "test-installation-token"
+    assert request["method"] == "POST"
+    assert request["path"] == "/app/installations/67890/access_tokens"
+    assert request["claims"]["iss"] == "12345"
+    assert request["payload"] == {"permissions": {"contents": "write", "pull_requests": "write"}}
+
+
 def test_remediation_source_path_is_restricted_to_backend_python_files() -> None:
     assert remediation.validate_remediation_source_path("backend/app/router.py") == "backend/app/router.py"
     assert remediation.validate_remediation_source_path("backend/worker/runner.py") == "backend/worker/runner.py"

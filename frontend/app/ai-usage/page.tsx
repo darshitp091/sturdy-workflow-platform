@@ -5,17 +5,17 @@ import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 
 export const metadata: Metadata = {
   title: "AI use, provider and copyright notice",
-  description: "How Sturdy-v1 uses AnyRouter and upstream AI models, and what users should review.",
+  description: "How Sturdy-v1 uses a configured third-party AI provider, and what users should review.",
 };
 
 const disclosures = [
   {
     title: "What Sturdy-v1 is",
-    body: "Sturdy-v1 is the product name for Sturdy’s AI-assisted workflow design and support features. It is not a separately trained Sturdy foundation model or one fixed upstream model. Requests are routed through AnyRouter and may be handled by different upstream models as routing and availability change.",
+    body: "Sturdy-v1 is the product name for Sturdy’s AI-assisted workflow design and support features. It is not a separately trained Sturdy foundation model. Requests are sent to the third-party AI provider and model configured for the deployment; the provider and model may change.",
   },
   {
     title: "What leaves Sturdy",
-    body: "When you submit a workflow request, the prompt and limited instructions needed to answer it are sent to AnyRouter and the selected upstream model; workspace records, workflow history, connected-account credentials, and provider tokens are not automatically included. Separately, when an authorized staff member asks for support-ticket assistance, the selected ticket's message text is sent after redaction of common emails, phone numbers, URLs, and credential assignments. Redaction can miss things, so do not include passwords, API keys, payment data, confidential information, or sensitive personal data in prompts or tickets.",
+    body: "When you submit a workflow request, the prompt and limited instructions needed to answer it are sent to the configured third-party AI provider; workspace records, workflow history, connected-account credentials, and provider tokens are not automatically included. Separately, when an authorized staff member asks for support-ticket assistance, the selected ticket's message text is sent after redaction of common emails, phone numbers, URLs, and credential assignments. Redaction can miss things, so do not include passwords, API keys, payment data, confidential information, or sensitive personal data in prompts or tickets.",
   },
   {
     title: "Review before use",
@@ -23,11 +23,11 @@ const disclosures = [
   },
   {
     title: "Copyright and other rights",
-    body: "AI-generated text or workflow content is not guaranteed to be original, unique, non-infringing, or cleared for a particular use. You are responsible for reviewing outputs and ensuring your use respects applicable copyright, privacy, and other rights. Naming AnyRouter as the provider is a transparency disclosure; attribution by itself does not grant a license or prevent a copyright claim.",
+    body: "AI-generated text or workflow content is not guaranteed to be original, unique, non-infringing, or cleared for a particular use. You are responsible for reviewing outputs and ensuring your use respects applicable copyright, privacy, and other rights. Identifying a provider is a transparency disclosure; attribution by itself does not grant a license or prevent a copyright claim.",
   },
   {
     title: "Provider processing and training",
-    body: "AnyRouter and its upstream providers may apply their own processing, retention, and model policies, which can vary by model, provider, plan, and current terms. AnyRouter’s terms describe free models and shared-key use as at-your-own-risk and provide no warranty for upstream model output. Sturdy does not promise zero data retention for those services and does not automatically train or fine-tune a Sturdy model on your prompts. Review the current provider policies before sending information.",
+    body: "The configured provider and any upstream model providers may apply their own processing, retention, and model policies. Sturdy does not promise zero data retention or that prompts are excluded from provider model improvement. Review the current provider policies before sending information; administrators should verify the provider's terms and privacy practices before enabling AI features.",
   },
 ];
 
@@ -45,8 +45,7 @@ export default function AIUsagePage() {
       </section>
       <aside className="ai-usage-provider content-width">
         <strong>Provider references</strong>
-        <p>Sturdy uses AnyRouter’s OpenAI-compatible API. The `anyrouter/free` route is subject to account eligibility, upstream availability, and request limits; “free” does not mean unlimited. Provider processing is subject to the live policies and terms, which may change.</p>
-        <div><Link href="https://anyrouter.dev/privacy" target="_blank" rel="noreferrer">AnyRouter privacy ↗</Link><Link href="https://anyrouter.dev/terms" target="_blank" rel="noreferrer">AnyRouter terms ↗</Link><Link href="https://anyrouter.dev/docs/guides/cline" target="_blank" rel="noreferrer">Free-route guide ↗</Link></div>
+        <p>Sturdy connects to an administrator-configured OpenAI-compatible API using either the Chat Completions or Responses format. The deployment&apos;s configured provider and model determine applicable availability, pricing, processing, and retention policies.</p>
       </aside>
       <div className="info-cta content-width"><span>Want to see the workflow draft experience?</span><Link href="/login">Open Sturdy <span aria-hidden="true">↗</span></Link></div>
       <SiteFooter />

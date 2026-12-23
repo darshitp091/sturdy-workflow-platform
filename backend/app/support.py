@@ -1,12 +1,12 @@
 import json
 import re
 from typing import Any
-from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException
 
+from app.ai_provider import build_ai_request, extract_ai_response_content, is_ai_provider_configured
 from app.auth import AuthContext
 from app.config import get_settings
 from app.email_delivery import EmailDeliveryError, email_delivery_configured, render_support_email, send_resend_email, support_notifications_configured
@@ -44,15 +44,14 @@ def redact_for_ai(value: str) -> str:
 
 def _support_ai_ready() -> bool:
     settings = get_settings()
-    parsed_url = urlsplit(settings.support_ai_api_url)
     return bool(
         settings.support_ai_enabled
         and settings.support_ai_api_key
         and settings.support_ai_model
-        and parsed_url.scheme == "https"
-        and parsed_url.hostname
-        and not parsed_url.username
-        and not parsed_url.password
+        and is_ai_provider_configured(
+            settings.support_ai_api_url,
+            getattr(settings, "support_ai_api_format", "chat_completions"),
+        )
     )
 
 
@@ -574,8 +573,8 @@ async def _generate_ai_content(messages: list[dict[str, Any]]) -> tuple[str, str
     settings = get_settings()
     if not _support_ai_ready():
         raise HTTPException(status_code=503, detail="AI support drafts are disabled until an approved provider is configured.")
-    parsed_url = urlsplit(settings.support_ai_api_url)
-    if not parsed_url.hostname or parsed_url.hostname in {"localhost", "127.0.0.1", "::1"}:
+    api_format = getattr(settings, "support_ai_api_format", "chat_completions")
+    if not is_ai_provider_configured(settings.support_ai_api_url, api_format):
         raise HTTPException(status_code=503, detail="The AI support endpoint is not allowed.")
 
     sanitized_messages = [
@@ -584,23 +583,26 @@ async def _generate_ai_content(messages: list[dict[str, Any]]) -> tuple[str, str
     ]
     if not sanitized_messages:
         raise HTTPException(status_code=422, detail="Add a ticket message before generating an AI draft.")
-    payload = {
-        "model": settings.support_ai_model,
-        "messages": [
-            {
-                "role": "system",
-                "content": "Summarize this support conversation and draft a concise, factual reply for staff review. Never promise refunds, access, timelines, or completed work. Return only JSON with string keys summary and reply_draft.",
-            },
-            *sanitized_messages,
-        ],
-        "response_format": {"type": "json_object"},
-        "max_tokens": 500,
-        "temperature": 0.2,
-    }
+    provider_messages = [
+        {
+            "role": "system",
+            "content": "Summarize this support conversation and draft a concise, factual reply for staff review. Never promise refunds, access, timelines, or completed work. Return only JSON with string keys summary and reply_draft.",
+        },
+        *sanitized_messages,
+    ]
+    endpoint, payload = build_ai_request(
+        api_url=settings.support_ai_api_url,
+        api_format=api_format,
+        model=settings.support_ai_model,
+        messages=provider_messages,
+        response_format={"type": "json_object"},
+        max_tokens=500,
+        temperature=0.2,
+    )
     try:
         async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as client:
             response = await client.post(
-                f"{settings.support_ai_api_url.rstrip('/')}/chat/completions",
+                endpoint,
                 headers={"Authorization": f"Bearer {settings.support_ai_api_key}"},
                 json=payload,
             )
@@ -611,8 +613,7 @@ async def _generate_ai_content(messages: list[dict[str, Any]]) -> tuple[str, str
     if response.status_code >= 400:
         raise HTTPException(status_code=502, detail="The AI support provider could not generate a draft.")
     try:
-        result = response.json()
-        content = result["choices"][0]["message"]["content"]
+        content = extract_ai_response_content(response.json(), api_format)
         draft = json.loads(content)
     except (ValueError, KeyError, IndexError, TypeError) as error:
         raise HTTPException(status_code=502, detail="The AI support provider returned an invalid draft.") from error

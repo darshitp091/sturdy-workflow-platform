@@ -53,6 +53,21 @@ PROVIDER_OPERATIONS = {
         "entrypoint": False,
     },
 }
+DATA_OPERATIONS = {
+    "logic.filter": "Filter items",
+    "data.sort": "Sort items",
+    "data.limit": "Limit items",
+    "data.rename_fields": "Rename a field",
+}
+DATA_OPERATION_FIELDS = {
+    "logic.filter": {"field", "operator", "value"},
+    "data.sort": {"field", "direction"},
+    "data.limit": {"limit"},
+    "data.rename_fields": {"source_field", "target_field"},
+}
+FILTER_OPERATORS = {"equals", "not_equals", "contains", "exists", "not_exists"}
+REPLAYABLE_NODE_TYPES = {"action.set", *PROVIDER_OPERATIONS, *DATA_OPERATIONS}
+WORKFLOW_NODE_TYPES = {"trigger.manual", *REPLAYABLE_NODE_TYPES}
 
 CORE_OPERATIONS = {
     "trigger.manual": {
@@ -83,6 +98,74 @@ CORE_OPERATIONS = {
         },
         "allow_multiple_inputs": True,
         "join_semantics": "wait_for_all_parent_outputs",
+        "entrypoint": False,
+    },
+    "logic.filter": {
+        "provider": None,
+        "operation": "filter",
+        "title": "Filter items",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["field", "operator"],
+        "ai_config_fields": ["field", "operator", "value"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "field": {"type": "string", "required": True, "max_length": 120},
+            "operator": {"type": "string", "required": True, "enum": sorted(FILTER_OPERATORS)},
+            "value": {"type": "string", "required": False, "max_length": 2000},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "data.sort": {
+        "provider": None,
+        "operation": "sort",
+        "title": "Sort items",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["field", "direction"],
+        "ai_config_fields": ["field", "direction"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "field": {"type": "string", "required": True, "max_length": 120},
+            "direction": {"type": "string", "required": True, "enum": ["asc", "desc"]},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "data.limit": {
+        "provider": None,
+        "operation": "limit",
+        "title": "Limit items",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["limit"],
+        "ai_config_fields": ["limit"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "limit": {"type": "integer", "required": True, "minimum": 0, "maximum": 1000},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "data.rename_fields": {
+        "provider": None,
+        "operation": "rename_field",
+        "title": "Rename a field",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["source_field", "target_field"],
+        "ai_config_fields": ["source_field", "target_field"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "source_field": {"type": "string", "required": True, "max_length": 120},
+            "target_field": {"type": "string", "required": True, "max_length": 120},
+        },
+        "allow_multiple_inputs": False,
         "entrypoint": False,
     },
 }
@@ -157,6 +240,13 @@ def validate_node_config(node_type: str, config: Any, *, require_required: bool 
         field_type = field["type"]
         if field_type == "string" and not isinstance(value, str):
             raise ValueError(f"Node setting '{key}' must be text.")
+        if field_type == "string" and field.get("enum") and value not in field["enum"]:
+            raise ValueError(f"Node setting '{key}' must be one of the supported options.")
+        if field_type == "integer":
+            if type(value) is not int:
+                raise ValueError(f"Node setting '{key}' must be a whole number.")
+            if value < field.get("minimum", value) or value > field.get("maximum", value):
+                raise ValueError(f"Node setting '{key}' is outside the supported range.")
         if field_type == "uuid":
             if value == "" and not require_required:
                 continue
@@ -182,6 +272,187 @@ def validate_node_config(node_type: str, config: Any, *, require_required: bool 
         maximum = field.get("max_length")
         if maximum is not None and isinstance(value, str) and len(value) > maximum:
             raise ValueError(f"Node setting '{key}' is too long.")
+    if node_type in DATA_OPERATIONS:
+        validate_data_config(node_type, config)
+
+
+def validate_data_config(node_type: str, config: dict[str, Any]) -> dict[str, Any]:
+    fields = DATA_OPERATION_FIELDS.get(node_type)
+    if fields is None:
+        raise ValueError("Data operation is not enabled in this execution build.")
+    if not isinstance(config, dict):
+        raise ValueError("Data operation settings must be an object.")
+    if set(config) - (fields | {"label"}):
+        raise ValueError("Data operation settings contain unsupported fields.")
+    label = config.get("label")
+    if label is not None and (not isinstance(label, str) or len(label) > 120):
+        raise ValueError("Data operation step name must be at most 120 characters.")
+
+    validated: dict[str, Any] = {}
+    if label is not None:
+        validated["label"] = label
+    if node_type == "logic.filter":
+        field = config.get("field")
+        operator = config.get("operator")
+        if not isinstance(field, str) or not field.strip() or len(field) > 120:
+            raise ValueError("Enter a field name to filter.")
+        if not isinstance(operator, str) or operator not in FILTER_OPERATORS:
+            raise ValueError("Choose a supported filter operator.")
+        validated.update({"field": field.strip(), "operator": operator})
+        if operator in {"equals", "not_equals", "contains"}:
+            value = config.get("value")
+            if not isinstance(value, str) or len(value) > 2000:
+                raise ValueError("Filter values must be text no longer than 2,000 characters.")
+            validated["value"] = value
+        elif "value" in config:
+            raise ValueError("This filter operator does not accept a value.")
+    elif node_type == "data.sort":
+        field = config.get("field")
+        direction = config.get("direction", "asc")
+        if not isinstance(field, str) or not field.strip() or len(field) > 120:
+            raise ValueError("Enter a field name to sort by.")
+        if not isinstance(direction, str) or direction not in {"asc", "desc"}:
+            raise ValueError("Choose ascending or descending sort order.")
+        validated.update({"field": field.strip(), "direction": direction})
+    elif node_type == "data.limit":
+        limit = config.get("limit")
+        if type(limit) is not int or not 0 <= limit <= 1000:
+            raise ValueError("The item limit must be a whole number from 0 to 1,000.")
+        validated["limit"] = limit
+    else:
+        source_field = config.get("source_field")
+        target_field = config.get("target_field")
+        if not isinstance(source_field, str) or not source_field.strip() or len(source_field) > 120:
+            raise ValueError("Enter the current field name.")
+        if not isinstance(target_field, str) or not target_field.strip() or len(target_field) > 120:
+            raise ValueError("Enter the new field name.")
+        if source_field.strip() == target_field.strip():
+            raise ValueError("The current and new field names must be different.")
+        validated.update({"source_field": source_field.strip(), "target_field": target_field.strip()})
+    return validated
+
+
+def _is_finite_number(value: Any) -> bool:
+    return type(value) is int or type(value) is float and math.isfinite(value)
+
+
+def _filter_text(value: Any) -> str | None:
+    if value is None:
+        return "null"
+    if isinstance(value, str):
+        return value
+    if type(value) is bool:
+        return "true" if value else "false"
+    if _is_finite_number(value):
+        return json.dumps(value, separators=(",", ":"))
+    return None
+
+
+def _filter_items(items: Any, config: dict[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        raise ValueError("Filter items requires a list of records.")
+    if any(not isinstance(item, dict) for item in items):
+        raise ValueError("Filter items requires every list entry to be an object.")
+    field = config["field"]
+    operator = config["operator"]
+    expected = config.get("value")
+    filtered: list[dict[str, Any]] = []
+    for item in items:
+        exists = field in item
+        actual = item.get(field)
+        if operator == "exists":
+            matches = exists
+        elif operator == "not_exists":
+            matches = not exists
+        elif not exists:
+            matches = operator == "not_equals"
+        elif operator == "contains":
+            matches = isinstance(actual, str) and expected in actual
+        elif operator == "equals":
+            matches = _filter_text(actual) == expected
+        else:
+            matches = _filter_text(actual) != expected
+        if matches:
+            filtered.append(item)
+    return filtered
+
+
+def _sort_items(items: Any, config: dict[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        raise ValueError("Sort items requires a list of records.")
+    if any(not isinstance(item, dict) for item in items):
+        raise ValueError("Sort items requires every list entry to be an object.")
+
+    field = config["field"]
+    present: list[tuple[dict[str, Any], Any]] = []
+    missing: list[dict[str, Any]] = []
+    value_type: str | None = None
+    for item in items:
+        value = item.get(field)
+        if field not in item or value is None:
+            missing.append(item)
+            continue
+        if type(value) is bool:
+            current_type = "boolean"
+        elif _is_finite_number(value):
+            current_type = "number"
+        elif isinstance(value, str):
+            current_type = "text"
+        else:
+            raise ValueError("Sort values must be text, numbers, or booleans.")
+        if value_type is not None and current_type != value_type:
+            raise ValueError("Sort values must use the same data type.")
+        value_type = current_type
+        present.append((item, value))
+
+    def sort_key(entry: tuple[dict[str, Any], Any]) -> Any:
+        value = entry[1]
+        if value_type == "text":
+            return value.casefold()
+        return value
+
+    present.sort(key=sort_key, reverse=config["direction"] == "desc")
+    return [item for item, _ in present] + missing
+
+
+def _rename_fields(value: Any, config: dict[str, Any]) -> Any:
+    if isinstance(value, dict):
+        items = [value]
+        return_list = False
+    elif isinstance(value, list):
+        items = value
+        return_list = True
+    else:
+        raise ValueError("Rename a field requires an object or a list of objects.")
+    if any(not isinstance(item, dict) for item in items):
+        raise ValueError("Rename a field requires every list entry to be an object.")
+
+    source_field = config["source_field"]
+    target_field = config["target_field"]
+    renamed: list[dict[str, Any]] = []
+    for item in items:
+        if source_field not in item:
+            renamed.append(item)
+            continue
+        if target_field in item:
+            raise ValueError("The new field name already exists and would overwrite data.")
+        result = {key: item_value for key, item_value in item.items() if key != source_field}
+        result[target_field] = item[source_field]
+        renamed.append(result)
+    return renamed if return_list else renamed[0]
+
+
+def run_data_operation(node_type: str, config: dict[str, Any], input_value: Any) -> Any:
+    validated = validate_data_config(node_type, config)
+    if node_type == "logic.filter":
+        return _filter_items(input_value, validated)
+    if node_type == "data.sort":
+        return _sort_items(input_value, validated)
+    if node_type == "data.limit":
+        if not isinstance(input_value, list):
+            raise ValueError("Limit items requires a list.")
+        return input_value[:validated["limit"]]
+    return _rename_fields(input_value, validated)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -255,10 +526,15 @@ def _handle_provider_operation(node_id: str, node_type: str, config: dict[str, A
     return _call_egress_proxy(node_id, node_type, config)
 
 
+def _handle_data_operation(node_id: str, node_type: str, config: dict[str, Any], step_input: Any) -> Any:
+    return run_data_operation(node_type, config, step_input)
+
+
 NODE_HANDLERS = {
     "trigger.manual": _handle_manual_trigger,
     "action.set": _handle_set_value,
     **{node_type: _handle_provider_operation for node_type in PROVIDER_OPERATIONS},
+    **{node_type: _handle_data_operation for node_type in DATA_OPERATIONS},
 }
 
 

@@ -35,6 +35,7 @@ class Settings:
     support_ai_enabled: bool
     support_ai_api_key: str
     support_ai_api_url: str
+    support_ai_api_format: str
     support_ai_model: str
     sentry_dsn: str
     sentry_environment: str
@@ -54,9 +55,17 @@ class Settings:
         return bool(self.supabase_url and self.supabase_anon_key)
 
 
+def supabase_admin_headers(service_role_key: str) -> dict[str, str]:
+    headers = {"apikey": service_role_key}
+    if not service_role_key.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {service_role_key}"
+    return headers
+
+
 def get_settings() -> Settings:
     url = os.getenv("SUPABASE_URL", "").rstrip("/")
-    anon_key = os.getenv("SUPABASE_ANON_KEY", "")
+    anon_key = os.getenv("SUPABASE_PUBLISHABLE_KEY", "") or os.getenv("SUPABASE_ANON_KEY", "")
+    service_role_key = os.getenv("SUPABASE_SECRET_KEY", "") or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     origins = os.getenv(
         "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
     )
@@ -68,7 +77,7 @@ def get_settings() -> Settings:
     return Settings(
         supabase_url=url,
         supabase_anon_key=anon_key,
-        supabase_service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
+        supabase_service_role_key=service_role_key,
         redis_url=os.getenv("REDIS_URL", ""),
         sandbox_image=os.getenv("EXECUTION_SANDBOX_IMAGE", "sturdy-runner:local"),
         execution_timeout_seconds=max(10, min(timeout_seconds, 300)),
@@ -91,8 +100,9 @@ def get_settings() -> Settings:
         public_app_url=os.getenv("PUBLIC_APP_URL", "https://www.usesturdy.online").rstrip("/"),
         support_ai_enabled=os.getenv("SUPPORT_AI_ENABLED", "false").strip().lower() in {"1", "true", "yes"},
         support_ai_api_key=os.getenv("SUPPORT_AI_API_KEY", ""),
-        support_ai_api_url=os.getenv("SUPPORT_AI_API_URL", "https://anyrouter.dev/api/v1").rstrip("/"),
-        support_ai_model=os.getenv("SUPPORT_AI_MODEL", "anyrouter/free").strip() or "anyrouter/free",
+        support_ai_api_url=os.getenv("SUPPORT_AI_API_URL", "https://bansos.gratis/v1").rstrip("/"),
+        support_ai_api_format=os.getenv("SUPPORT_AI_API_FORMAT", "chat_completions").strip().lower(),
+        support_ai_model=os.getenv("SUPPORT_AI_MODEL", "gpt-6.2-sol").strip() or "gpt-6.2-sol",
         sentry_dsn=os.getenv("SENTRY_DSN", ""),
         sentry_environment=os.getenv("SENTRY_ENVIRONMENT", "development"),
         sentry_release=os.getenv("SENTRY_RELEASE", ""),

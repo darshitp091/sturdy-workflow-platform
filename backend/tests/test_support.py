@@ -590,6 +590,7 @@ def test_ai_draft_sends_redacted_context_and_stores_pending_review_only(monkeypa
     assert "[REDACTED CREDENTIAL]" in prompt
     assert observed["database_path"] == "rest/v1/rpc/upsert_support_ticket_ai_draft"
     assert observed["database_payload"]["p_summary"] == saved_draft["summary"]
+    assert observed["url"] == "https://ai.provider.test/v1/chat/completions"
 
 
 def test_ai_draft_review_records_human_approval_without_sending(monkeypatch: pytest.MonkeyPatch) -> None:

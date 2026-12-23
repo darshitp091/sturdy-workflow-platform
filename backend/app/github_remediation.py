@@ -9,6 +9,7 @@ from urllib.parse import quote
 import httpx
 import jwt
 
+from app.ai_provider import build_ai_request, extract_ai_response_content, is_ai_provider_configured
 from app.config import get_settings
 
 GITHUB_API_URL = "https://api.github.com"
@@ -88,6 +89,9 @@ def _create_ai_replacement(event: dict[str, Any], source_path: str, original_sou
     settings = get_settings()
     if not settings.ai_remediation_enabled or not settings.support_ai_api_key or not settings.support_ai_model:
         raise GitHubRemediationError("AI remediation credentials are not configured.")
+    api_format = getattr(settings, "support_ai_api_format", "chat_completions")
+    if not is_ai_provider_configured(settings.support_ai_api_url, api_format):
+        raise GitHubRemediationError("The AI provider endpoint or API format is not configured safely.")
     prompt = {
         "sentry_event": {
             "title": event.get("event_title"),
@@ -99,31 +103,34 @@ def _create_ai_replacement(event: dict[str, Any], source_path: str, original_sou
         "repository_path": source_path,
         "source": original_source,
     }
+    endpoint, payload = build_ai_request(
+        api_url=settings.support_ai_api_url,
+        api_format=api_format,
+        model=settings.support_ai_model,
+        messages=[
+            {
+                "role": "system",
+                "content": "Review the sanitized Sentry error and the supplied backend Python file. If you can make a minimal, safe fix, return JSON with patchable=true, summary, and replacement containing the complete updated file. Otherwise return patchable=false, summary, and replacement as an empty string. Never add credentials, external network calls, shell execution, or deployments. The change will be a draft pull request and still requires human review.",
+            },
+            {"role": "user", "content": json.dumps(prompt, separators=(",", ":"))},
+        ],
+        response_format={"type": "json_object"},
+        max_tokens=8000,
+        temperature=0.1,
+    )
     try:
         with httpx.Client(timeout=60, follow_redirects=False, trust_env=False) as client:
             response = client.post(
-                f"{settings.support_ai_api_url.rstrip('/')}/chat/completions",
+                endpoint,
                 headers={"Authorization": f"Bearer {settings.support_ai_api_key}"},
-                json={
-                    "model": settings.support_ai_model,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": "Review the sanitized Sentry error and the supplied backend Python file. If you can make a minimal, safe fix, return JSON with patchable=true, summary, and replacement containing the complete updated file. Otherwise return patchable=false, summary, and replacement as an empty string. Never add credentials, external network calls, shell execution, or deployments. The change will be a draft pull request and still requires human review.",
-                        },
-                        {"role": "user", "content": json.dumps(prompt, separators=(",", ":"))},
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "max_tokens": 8000,
-                    "temperature": 0.1,
-                },
+                json=payload,
             )
     except (httpx.TimeoutException, httpx.RequestError) as error:
         raise GitHubRemediationError("The AI provider could not prepare a patch.") from error
     if response.status_code >= 400:
         raise GitHubRemediationError("The AI provider could not prepare a patch.")
     try:
-        content = response.json()["choices"][0]["message"]["content"]
+        content = extract_ai_response_content(response.json(), api_format)
         result = json.loads(content)
     except (ValueError, KeyError, IndexError, TypeError) as error:
         raise GitHubRemediationError("The AI provider returned an invalid patch response.") from error

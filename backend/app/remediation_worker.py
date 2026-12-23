@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from app.ai_provider import build_ai_request, extract_ai_response_content, is_ai_provider_configured
 from app.config import get_settings
 from app.execution_worker import WorkerStore
 from app.github_remediation import GitHubRemediationError, create_staging_pull_request
@@ -13,7 +14,12 @@ def _summarize_event(event: dict[str, Any]) -> str:
     settings = get_settings()
     if not settings.ai_remediation_enabled:
         return "AI triage is disabled. Review this sanitized event in Sentry; no code change was prepared."
-    if not getattr(settings, "support_ai_api_key", "") or not getattr(settings, "support_ai_model", ""):
+    api_format = getattr(settings, "support_ai_api_format", "chat_completions")
+    if (
+        not getattr(settings, "support_ai_api_key", "")
+        or not getattr(settings, "support_ai_model", "")
+        or not is_ai_provider_configured(settings.support_ai_api_url, api_format)
+    ):
         return "The AI provider is not configured. Review this sanitized event in Sentry; no code change was prepared."
 
     prompt = {
@@ -25,31 +31,34 @@ def _summarize_event(event: dict[str, Any]) -> str:
         "culprit": event.get("culprit"),
         "environment": event.get("environment"),
     }
+    endpoint, payload = build_ai_request(
+        api_url=settings.support_ai_api_url,
+        api_format=api_format,
+        model=settings.support_ai_model,
+        messages=[
+            {
+                "role": "system",
+                "content": "Summarize this sanitized application error for an engineer. Identify likely area and safe next diagnostic steps. Do not claim a fix is verified and do not output code. Return JSON with one string field named summary.",
+            },
+            {"role": "user", "content": json.dumps(prompt, separators=(",", ":"))},
+        ],
+        response_format={"type": "json_object"},
+        max_tokens=350,
+        temperature=0.1,
+    )
     try:
         with httpx.Client(timeout=30, follow_redirects=False, trust_env=False) as client:
             response = client.post(
-                f"{settings.support_ai_api_url.rstrip('/')}/chat/completions",
+                endpoint,
                 headers={"Authorization": f"Bearer {settings.support_ai_api_key}"},
-                json={
-                    "model": settings.support_ai_model,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": "Summarize this sanitized application error for an engineer. Identify likely area and safe next diagnostic steps. Do not claim a fix is verified and do not output code. Return JSON with one string field named summary.",
-                        },
-                        {"role": "user", "content": json.dumps(prompt, separators=(",", ":"))},
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "max_tokens": 350,
-                    "temperature": 0.1,
-                },
+                json=payload,
             )
     except (httpx.TimeoutException, httpx.RequestError):
         return "AI triage is temporarily unavailable. Review this sanitized event in Sentry; no code change was prepared."
     if response.status_code >= 400:
         return "AI triage is temporarily unavailable. Review this sanitized event in Sentry; no code change was prepared."
     try:
-        content = response.json()["choices"][0]["message"]["content"]
+        content = extract_ai_response_content(response.json(), api_format)
         result = json.loads(content)
     except (ValueError, KeyError, IndexError, TypeError):
         return "AI triage returned an invalid response. Review this sanitized event in Sentry; no code change was prepared."
@@ -82,7 +91,14 @@ def process_sentry_event(project_id: str, event_id: str) -> None:
     if not settings.ai_remediation_enabled:
         summary = _summarize_event(event)
         failure_code = "ai_remediation_disabled"
-    elif not settings.support_ai_api_key or not settings.support_ai_model:
+    elif (
+        not settings.support_ai_api_key
+        or not settings.support_ai_model
+        or not is_ai_provider_configured(
+            settings.support_ai_api_url,
+            getattr(settings, "support_ai_api_format", "chat_completions"),
+        )
+    ):
         summary = "AI remediation is enabled but the AI provider is not configured. No code change was prepared."
         failure_code = "ai_provider_not_configured"
     elif not event.get("source_path"):

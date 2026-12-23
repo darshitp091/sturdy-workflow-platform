@@ -3,7 +3,7 @@ from typing import Any
 import httpx
 from fastapi import HTTPException
 
-from app.config import get_settings
+from app.config import get_settings, supabase_admin_headers
 
 
 async def admin_supabase_request(
@@ -17,10 +17,7 @@ async def admin_supabase_request(
     settings = get_settings()
     if not settings.supabase_url or not settings.supabase_service_role_key:
         raise HTTPException(status_code=503, detail="Administrative database access is not configured.")
-    headers = {
-        "apikey": settings.supabase_service_role_key,
-        "Authorization": f"Bearer {settings.supabase_service_role_key}",
-    }
+    headers = supabase_admin_headers(settings.supabase_service_role_key)
     if prefer:
         headers["Prefer"] = prefer
     try:
