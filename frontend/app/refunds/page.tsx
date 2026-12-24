@@ -18,7 +18,7 @@ export default function RefundsPage() {
       <p>Cancel before the trial end time shown by Paddle to prevent the first subscription charge. If you do not cancel before that time, Paddle automatically charges the payment method for the recurring amount shown at checkout and continues the subscription on its displayed renewal schedule. A workspace that has already used its trial can rejoin on a paid plan without receiving a second free trial.</p>
 
       <h2>Cancel a paid subscription</h2>
-      <p>You may request cancellation at any time from Sturdy Billing settings. After a paid subscription has started, cancellation stops the next renewal; unless a refund is approved, access remains available through the paid period already covered. Canceling a subscription does not, by itself, refund a completed charge.</p>
+      <p>You may request cancellation at any time. Use self-service controls in Sturdy Billing if they are available in your workspace; otherwise, email us to request cancellation. Once processed, cancellation stops the next renewal; unless a refund is approved, access remains available through the paid period already covered. Canceling a subscription does not, by itself, refund a completed charge.</p>
 
       <h2>Voluntary refund requests</h2>
       <p>If you cancel within 48 hours of any successful subscription charge, including a renewal, Sturdy automatically submits a full refund request for that charge to Paddle. This is a request, not a guarantee of approval. Paddle may review, approve, or reject a live refund; the decision and the time taken are controlled by Paddle. If approved, Paddle returns the amount to the original payment method, subject to its processing times.</p>
@@ -26,7 +26,7 @@ export default function RefundsPage() {
       <p>This voluntary policy does not limit any refund, cancellation, or other consumer right that applicable law requires. If you believe a charge was unauthorized or a legal right applies, contact us promptly and include the Paddle transaction reference if available. Never email a full card number, security code, password, or API key.</p>
 
       <h2>How to contact us</h2>
-      <p>Use the Billing section of your authenticated Sturdy workspace to request cancellation. For a refund, charge, or cancellation-status question, email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> with “Billing” in the subject and include the account email and Paddle transaction reference, if available. We aim to acknowledge consumer grievances within 48 hours and resolve them within one month, subject to applicable requirements.</p>
+      <p>Use the Billing section of your authenticated Sturdy workspace to request cancellation when self-service controls are available. If they are not available in your workspace, or for a refund, charge, or cancellation-status question, email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> with “Billing” in the subject and include the account email and Paddle transaction reference, if available. We aim to acknowledge consumer grievances within 48 hours and resolve them within one month, subject to applicable requirements.</p>
       <address className="legal-contact"><strong>Operator and grievance contact</strong><br />{LEGAL_OPERATOR_NAME}<br />{LEGAL_OPERATOR_ADDRESS}<br /><a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a></address>
     </LegalPage>
   );
