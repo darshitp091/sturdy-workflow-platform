@@ -1,0 +1,9 @@
+.legal-document { max-width: 860px; padding-block: 36px 80px; color: #48566f; }
+.legal-document h2 { margin: 34px 0 10px; color: #17284c; font-size: 20px; letter-spacing: -.02em; }
+.legal-document p, .legal-document li { font-size: 14px; line-height: 1.8; }
+.legal-document li + li { margin-top: 8px; }
+.legal-document ul { padding-left: 22px; }
+.legal-document a { color: #1b48e8; text-decoration: underline; text-underline-offset: 3px; }
+.legal-effective-date { margin-top: 12px; font-size: 12px !important; }
+.legal-contact { margin-top: 28px; padding: 18px; border: 1px solid #dce4f1; border-radius: 12px; background: #f8faff; font-size: 14px; font-style: normal; line-height: 1.8; }
+.legal-contact strong { color: #1e3158; }
