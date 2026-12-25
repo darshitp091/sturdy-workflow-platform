@@ -21,6 +21,13 @@ def admin_context() -> AuthContext:
 
 
 def test_catalog_separates_available_connectable_and_workflow_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(integrations, "get_settings", lambda: SimpleNamespace(
+        execution_egress_enabled=False,
+        egress_proxy_signing_key="",
+        nango_api_key="nango-api-key",
+        execution_docker_network="",
+    ))
+
     async def fake_nango_request(method: str, path: str, **kwargs: object) -> dict[str, object]:
         if path == "/providers":
             return {"data": [

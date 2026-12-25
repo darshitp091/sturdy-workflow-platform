@@ -1,0 +1,44 @@
+.legal-document { max-width: 860px; padding-block: 36px 80px; color: #48566f; }
+.legal-document h2 { margin: 34px 0 10px; color: #17284c; font-size: 20px; letter-spacing: -.02em; }
+.legal-document p, .legal-document li { font-size: 14px; line-height: 1.8; }
+.legal-document li + li { margin-top: 8px; }
+.legal-document ul { padding-left: 22px; }
+.legal-document a { color: #1b48e8; text-decoration: underline; text-underline-offset: 3px; }
+.legal-effective-date { margin-top: 12px; font-size: 12px !important; }
+.legal-contact { margin-top: 28px; padding: 18px; border: 1px solid #dce4f1; border-radius: 12px; background: #f8faff; font-size: 14px; font-style: normal; line-height: 1.8; }
+.legal-contact strong { color: #1e3158; }
+.signup-consent { display: flex; align-items: flex-start; gap: 9px; margin: 15px 0; color: #596a84; font-size: 12px; line-height: 1.55; }
+.signup-consent input[type="checkbox"], .trial-billing-consent input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; margin: 2px 0 0; accent-color: #315bd5; }
+.signup-consent a, .trial-payment-note a { color: #1b48e8; text-decoration: underline; text-underline-offset: 2px; }
+.password-requirements { margin: -4px 0 8px; color: #71809a; font-size: 11px; }
+.trial-selection-content { display: grid; gap: 20px; padding-block: 26px 72px; }
+.trial-plan-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.trial-plan-card { position: relative; display: grid; min-height: 210px; align-content: start; gap: 13px; padding: 25px; border: 1px solid #dce4f1; border-radius: 16px; background: #fff; color: #5d6b82; cursor: pointer; font: inherit; text-align: left; box-shadow: 0 7px 20px rgb(26 49 91 / 5%); }
+.trial-plan-card:hover { border-color: #9db3df; }
+.trial-plan-card-selected { border-color: #315bd5; box-shadow: 0 0 0 3px rgb(49 91 213 / 12%); }
+.trial-plan-card .section-label { color: #315bd5; font-size: 11px; font-weight: 700; }
+.trial-plan-card strong { color: #17284c; font-size: 19px; }
+.trial-plan-card > span:not(.section-label):not(.trial-plan-badge):not(.trial-plan-action) { font-size: 13px; line-height: 1.55; }
+.trial-plan-badge { position: absolute; top: 18px; right: 18px; padding: 5px 8px; border-radius: 999px; background: #eff5dd; color: #496c31; font-size: 10px; font-weight: 650; }
+.trial-plan-action { margin-top: auto; color: #315bd5; font-size: 12px; font-weight: 700; }
+.trial-billing-disclosure, .trial-status-card { padding: 22px; border: 1px solid #dce4f1; border-radius: 14px; background: #fff; color: #586780; box-shadow: 0 7px 20px rgb(26 49 91 / 4%); }
+.trial-billing-disclosure p, .trial-status-card p { font-size: 13px; line-height: 1.7; }
+.trial-billing-consent { display: flex; align-items: flex-start; gap: 10px; margin: 16px 0; color: #34445e; font-size: 13px; line-height: 1.6; }
+.trial-payment-note, .trial-muted { color: #71809a; font-size: 11px !important; }
+.trial-start-button { min-height: 46px; margin-top: 4px; }
+.trial-start-button:disabled { cursor: not-allowed; opacity: .58; }
+.trial-error, .trial-notice { padding: 12px 15px; border-radius: 10px; font-size: 13px; }
+.trial-error { border: 1px solid #edc7c1; background: #fff1ed; color: #a9483e; }
+.trial-notice { border: 1px solid #c2dfc9; background: #eef8ef; color: #24744a; }
+.trial-refresh { justify-self: start; border: 0; background: transparent; color: #315bd5; cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
+.public-account-link { display: inline-flex; min-width: 0; align-items: center; gap: 8px; color: inherit; text-decoration: none; }
+.public-account-avatar { display: grid; width: 30px; height: 30px; flex: 0 0 30px; place-items: center; border: 1px solid #cdd8eb; border-radius: 50%; background: #eaf0ff; color: #244bc4; font-size: 12px; font-weight: 700; }
+.public-account-email { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site-auth-signed-in { gap: 12px; }
+@media (max-width: 640px) {
+  .trial-plan-grid { grid-template-columns: 1fr; }
+  .trial-plan-card { min-height: 180px; padding: 21px; }
+  .trial-billing-disclosure, .trial-status-card { padding: 17px; }
+  .public-account-email { display: none; }
+  .public-account-link { min-height: 36px; }
+}

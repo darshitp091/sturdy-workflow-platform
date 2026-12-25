@@ -18,8 +18,8 @@ api_url = "http://127.0.0.1"
 
 [auth]
 enabled = true
-site_url = "https://www.usesturdy.online"
-additional_redirect_urls = ["http://127.0.0.1:3000/**", "http://localhost:3000/**", "https://sturdy-workflow-platform.vercel.app/**", "https://usesturdy.online/**", "https://www.usesturdy.online/**"]
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://127.0.0.1:3000/**", "http://localhost:3000/**"]
 enable_signup = true
 jwt_expiry = 3600
 

@@ -180,6 +180,21 @@ class BillingCheckoutRequest(BaseModel):
     plan: Literal["standard", "pro"]
 
 
+class BillingWorkspaceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: UUID
+
+
+class BillingTrialPlanRequest(BillingWorkspaceRequest):
+    plan: Literal["standard", "pro"]
+
+
+class BillingTrialPlanUpdateRequest(BillingTrialPlanRequest):
+    expected_amount: str = Field(pattern=r"^[0-9]{1,20}$")
+    expected_currency_code: str = Field(pattern=r"^[A-Z]{3}$")
+
+
 class SupportTicketCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

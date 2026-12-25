@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { PublicAccountActions } from "@/components/public-account-actions";
 import { ProductCopilot } from "@/components/product-copilot";
 
 export function BrandMark({ className = "" }: { className?: string }) {
@@ -34,10 +35,7 @@ export function SiteHeader() {
         <Link href="/pricing">Pricing</Link>
         <Link href="/security">Security</Link>
       </nav>
-      <div className="site-auth-links">
-        <Link href="/login">Sign in</Link>
-        <Link className="button button-small" href="/signup">Start building</Link>
-      </div>
+      <PublicAccountActions />
       <ProductCopilot surface="public" />
     </header>
   );

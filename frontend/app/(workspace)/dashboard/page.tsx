@@ -303,7 +303,7 @@ export default function DashboardPage() {
                 return <Link className="dashboard-app-chip" href={`/integrations?provider=${encodeURIComponent(provider.provider)}`} key={provider.provider}><ProviderLogo src={provider.logo_url} name={provider.display_name} className="dashboard-app-logo" /><span><strong>{provider.display_name}</strong><small>{connectedCount === 1 ? "1 connected account" : connectedCount ? `${connectedCount} connected accounts` : "Ready to connect"}</small></span></Link>;
               })}<Link className="dashboard-app-more" href="/integrations">{providers.length > 8 ? `View all ${providers.length} apps` : "View integrations"} <span aria-hidden="true">↗</span></Link></div> : <div className="empty-inline"><span>No apps are ready to connect yet.</span><Link href="/integrations">Browse Integrations</Link></div>}
             </section>
-            <section className="dashboard-plan-strip"><div><span>Current plan</span><strong>{organization?.plan ?? "—"}</strong></div><div><span>{organization ? `Trial ends ${formatDate(organization.trial_ends_at)}` : "Billing details in Settings"}</span><small>Paddle sandbox · no live billing</small></div><Link href="/settings#billing">Billing settings</Link></section>
+            <section className="dashboard-plan-strip"><div><span>Current plan</span><strong>{organization?.plan ?? "—"}</strong></div><div><span>{organization?.trial_ends_at ? `Trial ends ${formatDate(organization.trial_ends_at)}` : "Subscription details in Settings"}</span><small>Billing managed by Paddle</small></div><Link href="/settings#billing">Billing settings</Link></section>
           </aside>
         </div>
       </>}

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { Brand } from "@/components/site-chrome";
 import { useAuth } from "@/components/auth-provider";
@@ -24,6 +24,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
   const pathname = usePathname();
   const router = useRouter();
+  const [billingGateResult, setBillingGateResult] = useState<{ accessToken: string; state: "ready" | "redirecting" } | null>(null);
+  const billingGate = billingGateResult?.accessToken === auth.accessToken ? billingGateResult.state : "checking";
   const isEditor = pathname.startsWith("/workflows/") && pathname.split("/").filter(Boolean).length === 2;
 
   useEffect(() => {
@@ -38,6 +40,41 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     if (auth.status !== "ready" || !auth.accessToken) return;
     void apiRequest("/organizations/invitations/accept", auth.accessToken, { method: "POST" }).catch(() => undefined);
   }, [auth.accessToken, auth.status]);
+
+  useEffect(() => {
+    if (auth.status !== "ready" || !auth.accessToken) return;
+    let active = true;
+    void apiRequest<{ id: string }[]>("/workspaces", auth.accessToken)
+      .then(async (workspaces) => {
+        const workspace = workspaces[0];
+        if (!workspace) {
+          if (active) setBillingGateResult({ accessToken: auth.accessToken!, state: "ready" });
+          return;
+        }
+        const billing = await apiRequest<{
+          plan: string;
+          trial_ends_at: string | null;
+          subscription: { status: string } | null;
+          latest_refund_status: string | null;
+        }>(`/billing/status?workspace_id=${encodeURIComponent(workspace.id)}`, auth.accessToken!);
+        if (!active) return;
+        const subscriptionAllowsWorkspace = ["active", "trialing", "past_due", "paused"].includes(billing.subscription?.status ?? "");
+        const legacyTrialStillActive = !billing.subscription
+          && billing.plan === "trial"
+          && Boolean(billing.trial_ends_at)
+          && new Date(billing.trial_ends_at!).getTime() > Date.now();
+        if (billing.latest_refund_status === "approved" || (!subscriptionAllowsWorkspace && !legacyTrialStillActive)) {
+          setBillingGateResult({ accessToken: auth.accessToken!, state: "redirecting" });
+          router.replace("/trial");
+          return;
+        }
+        setBillingGateResult({ accessToken: auth.accessToken!, state: "ready" });
+      })
+      .catch(() => {
+        if (active) setBillingGateResult({ accessToken: auth.accessToken!, state: "ready" });
+      });
+    return () => { active = false; };
+  }, [auth.accessToken, auth.status, router]);
 
   if (auth.status === "loading") return <div className="workspace-state">Opening your workspace…</div>;
   if (auth.status === "unconfigured") {
@@ -56,6 +93,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   if (auth.status === "error") {
     return <div className="workspace-state"><h1>We couldn’t restore your session</h1><p>Sign in again to continue to your workspace.</p><Link href="/login">Sign in again</Link></div>;
   }
+  if (billingGate !== "ready") return <div className="workspace-state">{billingGate === "redirecting" ? "Opening your plan options…" : "Checking your plan…"}</div>;
 
   async function signOut() {
     const supabase = getSupabaseBrowserClient();

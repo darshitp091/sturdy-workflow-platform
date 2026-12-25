@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:signup": "node --test scripts/test_signup_validation.mjs"
   },
   "dependencies": {
     "@nangohq/frontend": "^0.72.8",

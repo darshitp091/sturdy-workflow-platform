@@ -8,7 +8,7 @@ export function PasswordField({
   value,
   onChange,
   autoComplete,
-  minLength = 10,
+  minLength,
 }: {
   id: string;
   label: string;

@@ -2,13 +2,38 @@ create extension if not exists pgtap with schema extensions;
 
 begin;
 
-select plan(61);
+select plan(103);
 
 select has_table('public', 'support_ticket_attachments', 'support attachment metadata table exists');
 select has_table('public', 'organization_invitations', 'organization invitations table exists');
 select has_table('public', 'organization_notification_preferences', 'notification preferences table exists');
 select has_column('public', 'api_keys', 'key_prefix', 'API keys expose only a display prefix');
 select has_column('public', 'api_keys', 'key_suffix', 'API keys expose only a display suffix');
+select has_column('public', 'subscriptions', 'billing_event_occurred_at', 'Paddle subscriptions track the last event time');
+select has_column('public', 'organizations', 'trial_started_at', 'organizations record when the one-time trial began');
+select has_column('public', 'subscriptions', 'scheduled_cancel_at', 'Paddle subscription cancellation time is stored');
+select has_column('public', 'billing_checkout_attempts', 'use_trial', 'checkout reservations record trial eligibility');
+select has_column('public', 'billing_webhook_events', 'occurred_at', 'Paddle webhook events retain their provider event time');
+select has_function('public', 'process_paddle_webhook_event', array['text', 'text', 'timestamp with time zone', 'uuid', 'text', 'text', 'text', 'text', 'text', 'timestamp with time zone', 'timestamp with time zone', 'timestamp with time zone', 'timestamp with time zone', 'boolean', 'integer', 'text'], 'Paddle subscription webhook RPC accepts trial dates and price type');
+select has_table('public', 'billing_checkout_attempts', 'Paddle checkout attempts are serialized per organization');
+select has_table('public', 'billing_transactions', 'Paddle transaction and refund state is persisted');
+select has_column('public', 'billing_transactions', 'refund_status', 'Paddle refund state is tracked on the transaction');
+select has_function('public', 'reserve_paddle_checkout', array['uuid', 'text', 'boolean'], 'Paddle checkout reservation records one-time trial eligibility');
+select has_function('public', 'reserve_paddle_refund', array['text', 'uuid', 'text', 'text', 'timestamp with time zone'], 'Paddle refund requests are reserved against a paid transaction');
+select has_function('public', 'process_paddle_transaction_event', array['text', 'text', 'timestamp with time zone', 'text', 'uuid', 'text', 'text', 'text', 'boolean', 'text'], 'Paddle completed transaction webhook has an atomic persistence RPC');
+select has_function('public', 'process_paddle_adjustment_event', array['text', 'text', 'timestamp with time zone', 'text', 'text', 'text', 'text', 'text', 'text'], 'Paddle adjustment webhook has an atomic persistence RPC');
+select has_function('public', 'finalize_paddle_checkout', array['uuid', 'text', 'text'], 'Paddle checkout finalization RPC exists');
+select has_function('public', 'release_paddle_checkout', array['uuid', 'text'], 'Paddle checkout release RPC exists');
+select ok(has_function_privilege('service_role', 'public.reserve_paddle_checkout(uuid,text,boolean)', 'EXECUTE'), 'backend service can reserve Paddle checkout');
+select ok(not has_function_privilege('authenticated', 'public.reserve_paddle_checkout(uuid,text,boolean)', 'EXECUTE'), 'authenticated users cannot call the Paddle checkout reservation RPC');
+select ok(has_function_privilege('service_role', 'public.reserve_paddle_refund(text,uuid,text,text,timestamp with time zone)', 'EXECUTE'), 'backend service can reserve a Paddle refund request');
+select ok(not has_function_privilege('authenticated', 'public.reserve_paddle_refund(text,uuid,text,text,timestamp with time zone)', 'EXECUTE'), 'authenticated users cannot directly reserve Paddle refunds');
+select ok((select relrowsecurity from pg_class where oid = 'public.billing_transactions'::regclass), 'billing transaction records have RLS enabled');
+select ok(has_table_privilege('authenticated', 'public.billing_transactions', 'SELECT'), 'authenticated users receive only RLS-filtered billing transaction reads');
+select ok(not has_table_privilege('anon', 'public.billing_transactions', 'SELECT'), 'anonymous users cannot read billing transaction records');
+select ok(exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'billing_transactions' and policyname = 'billing_transactions_read_admin'), 'billing transaction reads are limited to organization admins');
+select ok(not has_table_privilege('authenticated', 'public.billing_checkout_attempts', 'SELECT'), 'authenticated users cannot read Paddle checkout reservations');
+select ok(not has_table_privilege('anon', 'public.billing_checkout_attempts', 'SELECT'), 'anonymous users cannot read Paddle checkout reservations');
 select ok((select relrowsecurity from pg_class where oid = 'public.support_ticket_attachments'::regclass), 'support attachment metadata has RLS enabled');
 select ok((select relrowsecurity from pg_class where oid = 'public.organization_invitations'::regclass), 'organization invitations have RLS enabled');
 select ok((select relrowsecurity from pg_class where oid = 'public.organization_notification_preferences'::regclass), 'notification preferences have RLS enabled');
@@ -45,6 +70,131 @@ values
 
 insert into public.organizations (id, name)
 values ('00000000-0000-0000-0000-000000000201', 'RLS test organization');
+
+select is(
+    public.reserve_paddle_checkout('00000000-0000-0000-0000-000000000201', 'standard', true),
+    true,
+    'first Paddle checkout reservation is accepted'
+);
+select is(
+    public.reserve_paddle_checkout('00000000-0000-0000-0000-000000000201', 'pro', true),
+    false,
+    'parallel Paddle checkout reservation is refused'
+);
+select is(
+    public.finalize_paddle_checkout('00000000-0000-0000-0000-000000000201', 'standard', 'txn_paddle_order_test'),
+    true,
+    'reserved Paddle checkout is finalized with its transaction ID'
+);
+select is(
+    public.process_paddle_webhook_event(
+        'evt_paddle_order_new', 'subscription.activated', '2026-12-23T12:00:00Z'::timestamptz,
+        '00000000-0000-0000-0000-000000000201', 'standard', 'sub_paddle_order_test', 'ctm_paddle_order_test',
+        'pri_cccccccccccccccccccccccccc', 'active', '2027-01-01T00:00:00Z'::timestamptz,
+        null, null, '2026-12-16T12:00:00Z'::timestamptz, true, 100, null
+    ) ->> 'entitlement_updated',
+    'true',
+    'Paddle subscription event applies its execution limit'
+);
+select is(
+    (select count(*)::integer from public.billing_checkout_attempts where organization_id = '00000000-0000-0000-0000-000000000201'),
+    0,
+    'a successful Paddle subscription event releases the pending checkout reservation'
+);
+select is(
+    (select jsonb_build_object('status', status, 'execution_limit', execution_limit, 'billing_event_occurred_at', billing_event_occurred_at)
+     from public.subscriptions where organization_id = '00000000-0000-0000-0000-000000000201'),
+    jsonb_build_object('status', 'active', 'execution_limit', 100, 'billing_event_occurred_at', '2026-12-23T12:00:00Z'::timestamptz),
+    'Paddle subscription stores the cap and event ordering timestamp'
+);
+select is(
+    (select occurred_at from public.billing_webhook_events where event_id = 'evt_paddle_order_new'),
+    '2026-12-23T12:00:00Z'::timestamptz,
+    'Paddle webhook audit row stores occurred_at'
+);
+select is(
+    (select trial_started_at from public.organizations where id = '00000000-0000-0000-0000-000000000201'),
+    '2026-12-16T12:00:00Z'::timestamptz,
+    'trial-enabled price marks one-time trial use even after conversion'
+);
+select is(
+    public.process_paddle_webhook_event(
+        'evt_paddle_order_stale', 'subscription.canceled', '2026-12-22T12:00:00Z'::timestamptz,
+        '00000000-0000-0000-0000-000000000201', 'standard', 'sub_paddle_order_test', 'ctm_paddle_order_test',
+        'pri_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'canceled', '2027-01-01T00:00:00Z'::timestamptz,
+        null, null, null, false, 100, null
+    ) ->> 'stale',
+    'true',
+    'Out-of-order Paddle event is recorded as stale'
+);
+select is(
+    (select jsonb_build_object('status', status, 'execution_limit', execution_limit, 'billing_event_occurred_at', billing_event_occurred_at)
+     from public.subscriptions where organization_id = '00000000-0000-0000-0000-000000000201'),
+    jsonb_build_object('status', 'active', 'execution_limit', 100, 'billing_event_occurred_at', '2026-12-23T12:00:00Z'::timestamptz),
+    'Stale Paddle event does not overwrite subscription state or cap'
+);
+select is(
+    public.process_paddle_webhook_event(
+        'evt_paddle_order_stale', 'subscription.canceled', '2026-12-24T12:00:00Z'::timestamptz,
+        '00000000-0000-0000-0000-000000000201', 'standard', 'sub_paddle_order_test', 'ctm_paddle_order_test',
+        'pri_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'canceled', '2027-01-01T00:00:00Z'::timestamptz,
+        null, null, null, false, 100, null
+    ) ->> 'duplicate',
+    'true',
+    'Repeated Paddle event ID remains idempotent'
+);
+
+insert into public.billing_transactions (
+    environment, paddle_transaction_id, paddle_subscription_id, organization_id, paid_at, currency_code
+) values
+    ('sandbox', 'txn_refund_window_test', 'sub_paddle_order_test', '00000000-0000-0000-0000-000000000201', '2026-12-20T12:00:00Z', 'INR'),
+    ('sandbox', 'txn_refund_expired_test', 'sub_paddle_order_test', '00000000-0000-0000-0000-000000000201', '2026-12-20T12:00:00Z', 'INR');
+
+select is(
+    public.reserve_paddle_refund(
+        'sandbox', '00000000-0000-0000-0000-000000000201', 'sub_paddle_order_test',
+        'txn_refund_window_test', '2026-12-22T11:59:59Z'::timestamptz
+    ) ->> 'eligible',
+    'true',
+    'refund request is accepted before the 48-hour cutoff'
+);
+select is(
+    public.reserve_paddle_refund(
+        'sandbox', '00000000-0000-0000-0000-000000000201', 'sub_paddle_order_test',
+        'txn_refund_window_test', '2026-12-22T12:00:00Z'::timestamptz
+    ) ->> 'status',
+    'requested',
+    'a repeated refund request cannot be reserved twice'
+);
+select is(
+    public.reserve_paddle_refund(
+        'sandbox', '00000000-0000-0000-0000-000000000201', 'sub_paddle_order_test',
+        'txn_refund_expired_test', '2026-12-22T12:00:01Z'::timestamptz
+    ) ->> 'status',
+    'outside_refund_window',
+    'refund request is rejected after the 48-hour cutoff'
+);
+
+select is(
+    public.process_paddle_webhook_event(
+        'evt_paddle_trial_canceled', 'subscription.canceled', '2026-12-24T13:00:00Z'::timestamptz,
+        '00000000-0000-0000-0000-000000000201', 'standard', 'sub_paddle_order_test', 'ctm_paddle_order_test',
+        'pri_cccccccccccccccccccccccccc', 'canceled', '2027-01-01T00:00:00Z'::timestamptz,
+        null, null, '2026-12-16T12:00:00Z'::timestamptz, true, 100, null
+    ) ->> 'entitlement_updated',
+    'true',
+    'canceled trial subscription updates its Paddle billing state'
+);
+select is(
+    public.reserve_paddle_checkout('00000000-0000-0000-0000-000000000201', 'pro', true),
+    false,
+    'organization cannot reserve a second trial checkout'
+);
+select is(
+    public.reserve_paddle_checkout('00000000-0000-0000-0000-000000000201', 'pro', false),
+    true,
+    'organization can reserve a paid rejoin without another trial'
+);
 
 insert into public.organization_members (organization_id, user_id, role)
 values ('00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000101', 'owner');

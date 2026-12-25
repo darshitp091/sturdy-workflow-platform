@@ -85,7 +85,7 @@ export type Organization = {
   id: string;
   name: string;
   plan: string;
-  trial_ends_at: string;
+  trial_ends_at: string | null;
 };
 
 export type Workflow = {

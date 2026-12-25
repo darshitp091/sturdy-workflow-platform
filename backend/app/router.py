@@ -13,7 +13,14 @@ from starlette.concurrency import run_in_threadpool
 
 from app.ai_workflows import generate_workflow_drafts, get_ai_status
 from app.auth import ApiKeyContext, AuthContext, require_api_key, require_auth
-from app.billing import create_sandbox_checkout, get_billing_status, handle_paddle_webhook
+from app.billing import (
+    cancel_paddle_subscription,
+    create_paddle_checkout,
+    get_billing_status,
+    handle_paddle_webhook,
+    preview_paddle_trial_plan,
+    update_paddle_trial_plan,
+)
 from app.config import get_settings
 from app.execution_queue import enqueue_execution, get_execution_queue
 from app.integrations import (
@@ -35,6 +42,9 @@ from app.schemas import (
     AIWorkflowDraftRequest,
     APIKeyCreate,
     BillingCheckoutRequest,
+    BillingTrialPlanRequest,
+    BillingTrialPlanUpdateRequest,
+    BillingWorkspaceRequest,
     IntegrationConnectRequest,
     IntegrationConnectionCompleteRequest,
     NotificationPreferencesUpdate,
@@ -104,7 +114,37 @@ async def create_billing_checkout(
     request: BillingCheckoutRequest,
     context: AuthContext = Depends(require_auth),
 ) -> dict[str, str]:
-    return await create_sandbox_checkout(context, workspace_id=request.workspace_id, plan=request.plan)
+    return await create_paddle_checkout(context, workspace_id=request.workspace_id, plan=request.plan)
+
+
+@router.post("/billing/trial-plan-preview")
+async def preview_billing_trial_plan(
+    request: BillingTrialPlanRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, str]:
+    return await preview_paddle_trial_plan(context, workspace_id=request.workspace_id, plan=request.plan)
+
+
+@router.post("/billing/trial-plan")
+async def update_billing_trial_plan(
+    request: BillingTrialPlanUpdateRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, str]:
+    return await update_paddle_trial_plan(
+        context,
+        workspace_id=request.workspace_id,
+        plan=request.plan,
+        expected_amount=request.expected_amount,
+        expected_currency_code=request.expected_currency_code,
+    )
+
+
+@router.post("/billing/cancel")
+async def cancel_billing_subscription(
+    request: BillingWorkspaceRequest,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    return await cancel_paddle_subscription(context, workspace_id=request.workspace_id)
 
 
 @router.post("/billing/webhook")

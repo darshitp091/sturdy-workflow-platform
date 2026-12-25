@@ -1,19 +1,40 @@
-# Paddle sandbox billing
+# Paddle sandbox and live billing
 
-Sturdy uses the Paddle sandbox API only. The backend refuses non-sandbox API URLs and API keys, and every billing status response reports `live_checkout_enabled: false`. Do not add a production Paddle key, production price ID, or production client token to this preview.
+Each backend deployment uses exactly one Paddle environment. `PADDLE_ENVIRONMENT` defaults to `sandbox`; live checkout additionally requires `PADDLE_LIVE_CHECKOUT_ENABLED=true`, matching live credentials and price IDs, and owner-approved execution caps. Paddle stores payment methods. The Sturdy backend stores only customer, subscription, transaction, and refund metadata; never collect or store card details in Sturdy. Keep private API and webhook secrets in Render only; Vercel receives only the public Paddle client token.
 
-## Configuration
+## Price setup
 
-Set these values only after the Paddle sandbox account and products exist:
+Create four distinct monthly recurring prices for each Paddle environment:
 
-- Backend: `PADDLE_ENVIRONMENT=sandbox`, `PADDLE_API_URL=https://sandbox-api.paddle.com`, a sandbox `PADDLE_API_KEY`, the Paddle notification destination's `PADDLE_WEBHOOK_SECRET`, and `PADDLE_STANDARD_PRICE_ID` / `PADDLE_PRO_PRICE_ID`.
-- Frontend: `NEXT_PUBLIC_PADDLE_CLIENT_TOKEN` must be a sandbox client token beginning with `test_`; the Settings page initializes Paddle.js with the sandbox environment.
-- Configure the Paddle sandbox notification destination to `POST` to `/billing/webhook` and subscribe to Paddle subscription lifecycle events. Store the destination secret only in the backend.
+- Trial Standard and Trial Pro: set `trial_period.interval=day`, `trial_period.frequency=7`, `trial_period.requires_payment_method=true`, and `trial_period.unit_price=null` for a free trial. Paddle collects a payment method, creates a `trialing` subscription, and charges the displayed recurring amount at trial end unless the customer cancels.
+- Paid Standard and Paid Pro: use the same approved product/recurring amount and billing interval, with no `trial_period`. The backend selects these prices after the organization has used its one trial.
 
-The API creates a sandbox transaction for the selected tenant and plan and returns only its transaction ID to Paddle.js. It does not expose Paddle customer IDs, provider API keys, or the webhook secret to the browser. Subscription events are verified against the raw request body and a five-minute timestamp window; a service-role-only Postgres function atomically records each event, upserts its subscription entitlement, updates the organization plan, writes an audit entry, and marks the event processed.
+Paddle determines whether a subscription is trialing from the price used. The four IDs must be different and must all belong to the same environment. The in-trial Standard/Pro switch updates the existing Paddle subscription with no proration; it does not create another checkout. The UI previews the recurring amount before asking for confirmation.
 
-## Entitlement and approval gates
+## Sandbox configuration
 
-Workflow starts and replays increment the organization/month usage counter in the same transaction that queues the execution. A non-null approved subscription `execution_limit` is enforced before a run is created. Trial and plan limits remain `NULL` until the owner approves numeric caps; the UI labels this as pending and does not invent a quota. The current `$99` / `$199` prices remain preview copy, and live charging has no enable path in this build.
+Use the Paddle sandbox account and products for non-charging checks:
 
-No Paddle sandbox credentials, product IDs, client token, or live payment methods were used during local verification. The forward-only billing migration must be validated on the dedicated Supabase project before enabling the sandbox variables.
+- Backend: `PADDLE_ENVIRONMENT=sandbox`, `PADDLE_API_URL=https://sandbox-api.paddle.com`, a sandbox API key beginning `pdl_sdbx_apikey_`, sandbox `PADDLE_STANDARD_TRIAL_PRICE_ID`, `PADDLE_PRO_TRIAL_PRICE_ID`, `PADDLE_STANDARD_PRICE_ID`, and `PADDLE_PRO_PRICE_ID`, plus the sandbox notification destination's `PADDLE_WEBHOOK_SECRET`.
+- The backend API key needs `transaction.write` for checkout, `subscription.read` and `subscription.write` for previews/plan changes/cancellation, and `adjustment.write` for refund requests.
+- Frontend: set `NEXT_PUBLIC_PADDLE_ENVIRONMENT=sandbox` and the public sandbox client token beginning `test_`.
+- Configure the notification destination to `POST` to `https://<backend-host>/billing/webhook`; subscribe to all applicable subscription lifecycle events, `transaction.completed`, `adjustment.created`, and `adjustment.updated`. Use Paddle's webhook simulator; no live checkout or refund is needed for code tests.
+
+## Live configuration — do not enable until approved
+
+Live configuration requires completed Paddle review and owner-approved plan prices, monthly execution caps, policies, and support operations. The old `$99` / `$199` website amounts were planning copy and are not an approved offer; do not assume the Paddle catalog matches them.
+
+1. Create/confirm the four monthly Live prices described above and copy their Live price IDs. Choose positive monthly execution caps for each plan, with Pro strictly higher than Standard; the backend refuses Live checkout if caps or any of the four IDs are missing or inconsistent.
+2. In Render's backend `sturdy-api` Environment, set `PADDLE_ENVIRONMENT=live`, `PADDLE_API_URL=https://api.paddle.com`, the private Live `PADDLE_API_KEY` (`pdl_live_apikey_...`) with the permissions above, the Live notification destination's `PADDLE_WEBHOOK_SECRET`, all four price IDs, `PADDLE_STANDARD_EXECUTION_LIMIT`, and `PADDLE_PRO_EXECUTION_LIMIT`. Keep `PADDLE_LIVE_CHECKOUT_ENABLED=false` until the migration is applied and the deployment is ready.
+3. In the matching Vercel frontend environment, set `NEXT_PUBLIC_PADDLE_ENVIRONMENT=live` and the public Live client token beginning `live_`. Never add the Paddle API key or webhook secret to Vercel or any `NEXT_PUBLIC_*` variable. Redeploy Vercel after changing public build-time variables.
+4. Configure the Paddle Live notification destination to `POST` to `https://sturdy-api.onrender.com/billing/webhook`, with its Live secret. Subscribe to subscription lifecycle events, `transaction.completed`, `adjustment.created`, and `adjustment.updated`; monitor delivery and retry status.
+5. Apply `supabase/migrations/202612230001_paddle_live_safety.sql` followed by `supabase/migrations/202612240001_trial_signup_refunds.sql` to the intended project only after explicit approval and successful database-test validation. Deploy matching backend/frontend code before enabling checkout.
+6. During an owner-led manual checkout, inspect Paddle's displayed plan, trial end, amount, currency, billing interval, and taxes before confirming. Verify the subscription and webhook delivery in Paddle and Settings. Do not use real customer accounts or initiate refunds as agent validation.
+
+## Cancellation, refunds, and entitlement safeguards
+
+Trial cancellation is immediate and prevents conversion. Paid cancellation stops the next renewal while access normally continues through the paid period. Cancellation within 48 hours of any successful charge, including a renewal, automatically submits one full refund request for that transaction. Paddle may leave a Live refund `pending_approval`, approve it, or reject it. Sturdy pauses workflow execution only after an approved refund event; a rejected request leaves the scheduled cancellation in effect. The voluntary two-day policy does not limit mandatory consumer rights.
+
+Paid transaction events are recorded idempotently; refund requests are reserved against the exact transaction before calling Paddle, and duplicate/out-of-order adjustment webhooks cannot replay a refund. Keep the Render API available and monitor webhook delivery: Paddle retries failed notifications, while the handler processes them synchronously. Verify the production service's current plan/idle behavior before relying on Live billing.
+
+No live credentials, checkout, charge, or refund were used in code-level tests. Local Supabase testing remains unavailable while Docker/Podman are missing; both Paddle migrations must pass the database test suite before any hosted application. Do not switch production between Sandbox and Live to test; use local or dedicated isolated Sandbox resources.

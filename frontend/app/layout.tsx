@@ -5,6 +5,7 @@ import "./home-experience.css";
 import "./platform-refresh.css";
 import "./workspace-refresh.css";
 import "./policy.css";
+import "./legal.css";
 
 export const metadata: Metadata = {
   title: {

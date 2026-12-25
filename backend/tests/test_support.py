@@ -132,7 +132,9 @@ def test_ticket_creation_uses_server_resolved_organization_and_idempotency_rpc(m
     ))
 
     assert result["ticket"]["id"] == str(TICKET_ID)
-    rpc_payload = calls[-1][1]["payload"]
+    rpc_calls = [kwargs for path, kwargs in calls if path == "rest/v1/rpc/create_support_ticket"]
+    assert len(rpc_calls) == 1
+    rpc_payload = rpc_calls[0]["payload"]
     assert rpc_payload["p_workspace_id"] == str(WORKSPACE_ID)
     assert rpc_payload["p_submission_id"] == str(submission_id)
     assert rpc_payload["p_subject"] == "Workflow run failed"

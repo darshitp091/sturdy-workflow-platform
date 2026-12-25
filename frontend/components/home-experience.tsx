@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 
 import { Brand, BrandMark, SiteFooter } from "@/components/site-chrome";
+import { PublicAccountActions } from "@/components/public-account-actions";
 import { ProductCopilot } from "@/components/product-copilot";
 
 type WorkflowStep = { id: string; x: number; y: number };
@@ -514,14 +515,14 @@ export function HomeExperience() {
         <header className="meadow-nav">
           <Brand />
           <nav aria-label="Main navigation"><Link href="/product">Product</Link><a href="#use-cases">Use cases</a><Link href="/pricing">Pricing</Link><Link href="/security">Security</Link></nav>
-          <div className="meadow-auth"><Link href="/login">Sign in</Link><Link className="meadow-start" href="/signup">Start building</Link></div>
+          <PublicAccountActions className="meadow-auth" primaryClass="meadow-start" />
         </header>
         <div className="meadow-copy">
           <p className="meadow-badge"><span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 8 8-4 8 4-8 4-8-4Z" /><path d="m4 12 8 4 8-4M4 16l8 4 8-4" /></svg></span> Workflow builder · Run history</p>
           <h1>Make work flow.<br />See every step.</h1>
           <p>Design the handoff, follow each run, and keep workflow changes connected to the work they shape.</p>
           <div className="meadow-actions"><Link className="meadow-primary" href="/signup">Build your first workflow</Link><a className="meadow-tour" href="#workflow-demo"><span>▷</span> Explore the workflow</a></div>
-          <small>10-day trial · No card to start</small>
+          <small>7-day free trial · Payment method required · Cancel before the trial ends to avoid the first charge.</small>
         </div>
         <div className="meadow-dashboard" ref={dashboardRef}>
           <DashboardPreview />

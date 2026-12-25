@@ -27,6 +27,11 @@ class Settings:
     paddle_environment: str
     paddle_standard_price_id: str
     paddle_pro_price_id: str
+    paddle_standard_trial_price_id: str
+    paddle_pro_trial_price_id: str
+    paddle_live_checkout_enabled: bool
+    paddle_standard_execution_limit: int | None
+    paddle_pro_execution_limit: int | None
     resend_api_key: str
     resend_from: str
     support_inbox_email: str
@@ -62,6 +67,14 @@ def supabase_admin_headers(service_role_key: str) -> dict[str, str]:
     return headers
 
 
+def _positive_int_setting(name: str) -> int | None:
+    try:
+        value = int(os.getenv(name, "").strip())
+    except ValueError:
+        return None
+    return value if 0 < value <= 2_147_483_647 else None
+
+
 def get_settings() -> Settings:
     url = os.getenv("SUPABASE_URL", "").rstrip("/")
     anon_key = os.getenv("SUPABASE_PUBLISHABLE_KEY", "") or os.getenv("SUPABASE_ANON_KEY", "")
@@ -93,6 +106,11 @@ def get_settings() -> Settings:
         paddle_environment=os.getenv("PADDLE_ENVIRONMENT", "sandbox").strip().lower(),
         paddle_standard_price_id=os.getenv("PADDLE_STANDARD_PRICE_ID", ""),
         paddle_pro_price_id=os.getenv("PADDLE_PRO_PRICE_ID", ""),
+        paddle_standard_trial_price_id=os.getenv("PADDLE_STANDARD_TRIAL_PRICE_ID", ""),
+        paddle_pro_trial_price_id=os.getenv("PADDLE_PRO_TRIAL_PRICE_ID", ""),
+        paddle_live_checkout_enabled=os.getenv("PADDLE_LIVE_CHECKOUT_ENABLED", "false").strip().lower() in {"1", "true", "yes"},
+        paddle_standard_execution_limit=_positive_int_setting("PADDLE_STANDARD_EXECUTION_LIMIT"),
+        paddle_pro_execution_limit=_positive_int_setting("PADDLE_PRO_EXECUTION_LIMIT"),
         resend_api_key=os.getenv("RESEND_API_KEY", ""),
         resend_from=os.getenv("RESEND_FROM", ""),
         support_inbox_email=os.getenv("SUPPORT_INBOX_EMAIL", ""),
