@@ -240,7 +240,15 @@ def test_ai_status_returns_only_safe_configured_app_capabilities(monkeypatch: py
             return [{"provider": "slack", "nango_connection_id": "private-account-id"}]
         raise AssertionError(f"Unexpected request: {path}")
 
+    async def prompt_usage_request(path: str, **kwargs: object) -> object:
+        if path == "rest/v1/organizations":
+            return [{"plan": "standard"}]
+        if path == "rest/v1/ai_workflow_builder_usage":
+            return []
+        raise AssertionError(f"Unexpected admin request: {path}")
+
     monkeypatch.setattr(ai_workflows, "supabase_request", workspace_with_connections)
+    monkeypatch.setattr(ai_workflows, "admin_supabase_request", prompt_usage_request)
     monkeypatch.setattr(ai_workflows, "list_provider_catalog", provider_catalog)
 
     status = asyncio.run(ai_workflows.get_ai_status(member_context(), WORKSPACE_ID))
@@ -266,6 +274,13 @@ def test_ai_status_returns_only_safe_configured_app_capabilities(monkeypatch: py
     assert {operation["type"] for operation in status["operations"]} == {
         "trigger.manual", "action.set", "logic.filter", "data.sort", "data.limit", "data.rename_fields",
         "action.slack.send_message",
+    }
+    assert status["prompt_usage"] == {
+        "plan": "standard",
+        "month_start": status["prompt_usage"]["month_start"],
+        "monthly_limit": 1000,
+        "prompts_used": 0,
+        "prompts_remaining": 1000,
     }
     assert "private-nango-integration-key" not in str(status)
     assert "private-account-id" not in str(status)
