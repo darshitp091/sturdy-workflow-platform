@@ -153,6 +153,9 @@ body {
 .marketing-page:not(.sturdy-home) .price-card h2 span { color: #71809a; font-family: "Geist", "Segoe UI", sans-serif; font-size: 12px; }
 .marketing-page:not(.sturdy-home) .price-card > p:not(.section-label) { color: #5a6880; }
 .marketing-page:not(.sturdy-home) .price-card ul { color: #34445e; }
+.marketing-page:not(.sturdy-home) .pricing-ai-feature { margin: 0 0 12px; padding: 14px; border: 1px solid #dfe7f3; border-radius: 11px; background: #f8faff; }
+.marketing-page:not(.sturdy-home) .pricing-ai-feature h3 { margin: 0 0 6px; color: #21375e; font-size: 13px; }
+.marketing-page:not(.sturdy-home) .pricing-ai-feature p { margin: 0; color: #596a84; font-size: 11px; line-height: 1.65; }
 .marketing-page:not(.sturdy-home) .price-badge { border-color: #c5d4ff; background: #e5ecff; color: #2048bf; }
 .marketing-page:not(.sturdy-home) .plan-caveat { border-left-color: #c48519; background: #fff7e8; color: #76500f; }
 .marketing-page:not(.sturdy-home) .pricing-note { color: #66748a; }
@@ -842,6 +845,7 @@ body {
 .support-ticket-status.status-open { border-color: #c4e0ca; background: #eff8f0; color: #28774d; }
 .support-ticket-status.status-pending { border-color: #eadfc9; background: #fff8e9; color: #8a641c; }
 .support-ticket-status.status-closed { border-color: #dce3ed; background: #f4f6f9; color: #697991; }
+.support-ticket-priority { display: inline-flex; width: fit-content; min-height: 18px; align-items: center; padding: 0 7px; border: 1px solid #f1c1ab; border-radius: 999px; background: #fff3ec; color: #a64c27; font-size: 8px; font-weight: 750; }
 .support-ticket-meta { overflow: hidden; color: #7a879b; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .support-empty, .support-thread-empty { display: grid; min-height: 150px; align-content: center; justify-items: center; gap: 7px; padding: 18px; border: 1px dashed #d2ddeb; border-radius: 10px; background: #fafbfe; color: #75839b; text-align: center; }
 .support-empty > span { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 10px; background: #eaf0ff; color: #3156c6; font-size: 18px; }

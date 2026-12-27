@@ -8,7 +8,8 @@ import httpx
 
 from app.config import get_settings, supabase_admin_headers
 from app.egress_security import config_digest, create_execution_grant
-from worker.runner import MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, PROVIDER_OPERATIONS, REPLAYABLE_NODE_TYPES, validate_provider_config
+from app.integrations import ai_node_execution_ready, http_node_execution_ready
+from worker.runner import AI_NODE_TYPES, HTTP_NODE_TYPES, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, PROVIDER_OPERATIONS, REPLAYABLE_NODE_TYPES, validate_ai_model_config, validate_http_request_config, validate_provider_config
 
 
 def _timestamp() -> str:
@@ -69,7 +70,7 @@ def run_in_sandbox(
     if len(request_bytes) > MAX_INPUT_BYTES:
         raise RuntimeError("Execution input exceeds the sandbox limit.")
 
-    provider_nodes = [node for node in definition.get("nodes", []) if node.get("type") in PROVIDER_OPERATIONS]
+    provider_nodes = [node for node in definition.get("nodes", []) if node.get("type") in PROVIDER_OPERATIONS or node.get("type") in AI_NODE_TYPES or node.get("type") in HTTP_NODE_TYPES]
     if provider_nodes:
         if not settings.execution_egress_enabled or not egress_grant or not settings.egress_proxy_signing_key:
             raise RuntimeError("Restricted provider egress is not configured for this execution.")
@@ -181,15 +182,55 @@ def _create_egress_grant(
     execution: dict[str, Any],
     definition: dict[str, Any],
 ) -> str | None:
-    provider_nodes = [node for node in definition.get("nodes", []) if node.get("type") in PROVIDER_OPERATIONS]
-    if not provider_nodes:
+    nango_nodes = [node for node in definition.get("nodes", []) if node.get("type") in PROVIDER_OPERATIONS]
+    ai_nodes = [node for node in definition.get("nodes", []) if node.get("type") in AI_NODE_TYPES]
+    http_nodes = [node for node in definition.get("nodes", []) if node.get("type") in HTTP_NODE_TYPES]
+    if not nango_nodes and not ai_nodes and not http_nodes:
         return None
 
     settings = get_settings()
     if not settings.execution_egress_enabled:
         raise RuntimeError("Restricted provider egress is disabled for this deployment.")
+    if nango_nodes and not getattr(settings, "nango_api_key", ""):
+        raise RuntimeError("Nango provider execution is not configured for this deployment.")
+    if ai_nodes and not ai_node_execution_ready(settings):
+        raise RuntimeError("BYO AI provider execution is not configured for this deployment.")
+    if http_nodes and not http_node_execution_ready(settings):
+        raise RuntimeError("Generic HTTP execution is not configured with an approved host allowlist.")
     grants = []
-    for node in provider_nodes:
+    for node in [*nango_nodes, *ai_nodes, *http_nodes]:
+        if node.get("type") in AI_NODE_TYPES:
+            ai_config = validate_ai_model_config(node.get("config", {}))
+            credentials = store.request(
+                "GET",
+                "rest/v1/ai_provider_credentials",
+                params={
+                    "select": "provider",
+                    "organization_id": f"eq.{execution['organization_id']}",
+                    "provider": f"eq.{ai_config['provider']}",
+                    "limit": "1",
+                },
+            )
+            if not credentials:
+                raise RuntimeError("An organization admin must add the selected AI provider key before running this workflow.")
+            grants.append({
+                "node_id": str(node["id"]),
+                "node_type": node["type"],
+                "provider": "byok-ai",
+                "credential_provider": ai_config["provider"],
+                "config_sha256": config_digest(node.get("config", {})),
+            })
+            continue
+        if node.get("type") in HTTP_NODE_TYPES:
+            http_config = validate_http_request_config(node.get("config", {}), settings.http_request_allowed_hosts)
+            grants.append({
+                "node_id": str(node["id"]),
+                "node_type": node["type"],
+                "provider": "http-allowlist",
+                "allowed_host": http_config["host"],
+                "config_sha256": config_digest(node.get("config", {})),
+            })
+            continue
         operation = validate_provider_config(node["type"], node.get("config", {}))
         connection_record_id = str(UUID(node["config"]["connection_record_id"]))
         connections = store.request(

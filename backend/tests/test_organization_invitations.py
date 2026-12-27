@@ -26,15 +26,15 @@ def test_owner_invitation_sends_auth_invite_and_returns_delivery_state(monkeypat
 
     async def fake_admin_request(path: str, **kwargs: object) -> object:
         requests.append((path, kwargs))
-        if path == "rest/v1/organization_invitations" and kwargs.get("method") == "POST":
-            return [{
+        if path == "rest/v1/rpc/create_organization_invitation_with_plan_limit":
+            return {"status": "created", "invitation": {
                 "id": str(INVITATION_ID),
                 "organization_id": str(ORGANIZATION_ID),
                 "email": "teammate@example.com",
                 "role": "viewer",
                 "created_at": "2026-12-16T00:00:00Z",
                 "expires_at": "2026-12-23T00:00:00Z",
-            }]
+            }}
         if path == "auth/v1/invite":
             return {"id": str(USER_ID)}
         return []
@@ -49,14 +49,14 @@ def test_owner_invitation_sends_auth_invite_and_returns_delivery_state(monkeypat
     ))
 
     assert result == {"id": str(INVITATION_ID), "email": "teammate@example.com", "role": "viewer", "status": "sent"}
-    invitation_insert = next(
+    invitation_reservation = next(
         kwargs["payload"]
         for path, kwargs in requests
-        if path == "rest/v1/organization_invitations" and kwargs.get("method") == "POST"
+        if path == "rest/v1/rpc/create_organization_invitation_with_plan_limit"
     )
-    assert invitation_insert["organization_id"] == str(ORGANIZATION_ID)
-    assert invitation_insert["invited_by"] == str(USER_ID)
-    assert invitation_insert["role"] == "viewer"
+    assert invitation_reservation["p_organization_id"] == str(ORGANIZATION_ID)
+    assert invitation_reservation["p_invited_by"] == str(USER_ID)
+    assert invitation_reservation["p_role"] == "viewer"
     assert ("auth/v1/invite", {"method": "POST", "payload": {"email": "teammate@example.com"}}) in requests
 
 
@@ -92,8 +92,8 @@ def test_failed_invitation_delivery_removes_pending_invitation(monkeypatch: pyte
 
     async def fake_admin_request(path: str, **kwargs: object) -> object:
         calls.append((path, kwargs))
-        if path == "rest/v1/organization_invitations" and kwargs.get("method") == "POST":
-            return [{"id": str(INVITATION_ID), "email": "teammate@example.com", "role": "member"}]
+        if path == "rest/v1/rpc/create_organization_invitation_with_plan_limit":
+            return {"status": "created", "invitation": {"id": str(INVITATION_ID), "email": "teammate@example.com", "role": "member"}}
         if path == "auth/v1/invite":
             raise HTTPException(status_code=429, detail="Auth email rate limit")
         return []
@@ -115,3 +115,30 @@ def test_failed_invitation_delivery_removes_pending_invitation(monkeypatch: pyte
         and kwargs.get("params", {}).get("id") == f"eq.{INVITATION_ID}"
         for path, kwargs in calls
     )
+
+
+def test_standard_seat_limit_blocks_invite_before_sending_email(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    async def fake_role(context: AuthContext, organization_id: UUID) -> str:
+        return "owner"
+
+    async def fake_admin_request(path: str, **kwargs: object) -> object:
+        calls.append(path)
+        if path == "rest/v1/rpc/create_organization_invitation_with_plan_limit":
+            return {"status": "seat_limit"}
+        return []
+
+    monkeypatch.setattr(router, "_organization_role", fake_role)
+    monkeypatch.setattr(router, "admin_supabase_request", fake_admin_request)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(router.invite_organization_member(
+            ORGANIZATION_ID,
+            OrganizationInvitationCreate(email="teammate@example.com"),
+            owner_context(),
+        ))
+
+    assert error.value.status_code == 409
+    assert "three total seats" in error.value.detail
+    assert "auth/v1/invite" not in calls

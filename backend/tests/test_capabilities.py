@@ -67,6 +67,30 @@ def test_capability_manifest_fails_closed_when_app_is_not_configured_or_egress_i
     assert unconfigured["catalog_available"] is False
 
 
+def test_ai_model_capability_waits_for_isolated_egress_and_encryption() -> None:
+    unavailable = build_node_capabilities([], set(), catalog_available=False, ai_nodes_ready=False)
+    ai_node = next(node for node in unavailable["nodes"] if node["type"] == "ai.model")
+    assert ai_node["availability"] == "coming_soon"
+    assert ai_node["ai_eligible"] is False
+
+    ready = build_node_capabilities([], set(), catalog_available=False, ai_nodes_ready=True)
+    ai_node = next(node for node in ready["nodes"] if node["type"] == "ai.model")
+    assert ai_node["availability"] == "live"
+    assert ai_node["ai_eligible"] is True
+    assert ai_node["connection_required"] is False
+
+
+def test_http_node_capability_requires_a_configured_allowlist() -> None:
+    unavailable = build_node_capabilities([], set(), catalog_available=False, http_nodes_ready=False)
+    http_node = next(node for node in unavailable["nodes"] if node["type"] == "action.http")
+    assert http_node["availability"] == "coming_soon"
+
+    ready = build_node_capabilities([], set(), catalog_available=False, http_nodes_ready=True)
+    http_node = next(node for node in ready["nodes"] if node["type"] == "action.http")
+    assert http_node["availability"] == "live"
+    assert http_node["connection_required"] is False
+
+
 def test_workflow_definition_rejects_unknown_nodes_and_uncontracted_config() -> None:
     with pytest.raises(ValidationError, match="not registered"):
         WorkflowDefinition.model_validate({"nodes": [_node("logic.if")], "connections": []})

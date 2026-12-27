@@ -25,6 +25,8 @@ const coreNodeTypes = new Set([
   "data.sort",
   "data.limit",
   "data.rename_fields",
+  "ai.model",
+  "action.http",
 ]);
 const appNodeTemplates = new Map(workflowNodeCatalog.filter((node) => node.category === "Apps").map((node) => [node.type, node]));
 const nonAppNodeCatalog = workflowNodeCatalog.filter((node) => node.category !== "Apps");
@@ -34,6 +36,20 @@ const availabilityLabel: Record<NodeAvailability, string> = {
   coming_soon: "Coming soon",
 };
 
+function localDateTimeInput(value: unknown): string {
+  if (typeof value !== "string" || !value) return "";
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) return "";
+  const date = new Date(timestamp);
+  return new Date(timestamp - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function isoDateTimeValue(value: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
 type ValidationResult = { errors: string[]; isValid: boolean };
 type NodeDrag = { id: string; pointerId: number; clientX: number; clientY: number; x: number; y: number };
 type WorkspaceConnection = { id: string; provider: string; nango_integration_id: string | null; created_at: string };
@@ -41,6 +57,16 @@ type ConnectionsResponse = { connections: WorkspaceConnection[]; can_manage: boo
 type ConnectSessionResponse = { token: string; expires_at: string | null };
 type NangoConnectUI = ConnectUI;
 type EditorPanelTab = "build" | "history";
+type AIProviderStatus = { provider: string; display_name: string; configured: boolean };
+type AIProviderModel = { id: string; name: string };
+const AI_PROVIDER_OPTIONS: AIProviderStatus[] = [
+  { provider: "openai", display_name: "OpenAI", configured: false },
+  { provider: "anthropic", display_name: "Anthropic", configured: false },
+  { provider: "openrouter", display_name: "OpenRouter", configured: false },
+  { provider: "mistral", display_name: "Mistral", configured: false },
+  { provider: "deepseek", display_name: "DeepSeek", configured: false },
+  { provider: "glm", display_name: "GLM (Zhipu AI)", configured: false },
+];
 
 function buildWorkflowCatalog(providers: ProviderCatalogEntry[], capabilities: WorkflowNodeCapability[]): WorkflowNodeCatalogItem[] {
   const capabilityByType = new Map(capabilities.map((capability) => [capability.type, capability]));
@@ -194,6 +220,7 @@ function validateDefinition(
   runnableNodeTypes: Set<string>,
   supportedTypes: Set<string>,
   providerNodeByType: Map<string, WorkflowNodeCatalogItem>,
+  approvedHttpHosts: string[],
 ): ValidationResult {
   const { nodes, connections } = definition;
   const errors: string[] = [];
@@ -210,6 +237,37 @@ function validateDefinition(
   }
   for (const node of nodes) {
     errors.push(...validateDataNode(node));
+    if (node.type === "ai.model") {
+      if (typeof node.config.provider !== "string" || !["openai", "anthropic", "openrouter", "mistral", "deepseek", "glm"].includes(node.config.provider)) errors.push("Choose a supported AI provider.");
+      if (typeof node.config.model !== "string" || !/^[A-Za-z0-9._:/-]{1,200}$/.test(node.config.model)) errors.push("Choose a model from the selected provider.");
+      if (typeof node.config.prompt !== "string" || !node.config.prompt.trim()) errors.push("Enter an AI prompt.");
+      if (node.config.max_tokens !== undefined && (typeof node.config.max_tokens !== "number" || !Number.isInteger(node.config.max_tokens) || node.config.max_tokens < 1 || node.config.max_tokens > 8192)) errors.push("Choose an output limit from 1 to 8,192 tokens.");
+      continue;
+    }
+    if (node.type === "action.http") {
+      const host = node.config.host;
+      const method = node.config.method;
+      const path = node.config.path;
+      if (typeof host !== "string" || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host) || !approvedHttpHosts.includes(host)) errors.push("Choose an exact hostname from the administrator-approved HTTP list.");
+      if (method !== "GET" && method !== "POST") errors.push("Choose GET or POST.");
+      if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || /[?#%\\\r\n\0]/.test(path) || path.split("/").some((part) => part === "." || part === "..")) errors.push("Enter a relative path without query, fragment, escape, or traversal segments.");
+      try {
+        const query: unknown = node.config.query_params_json ? JSON.parse(String(node.config.query_params_json)) : {};
+        if (!query || typeof query !== "object" || Array.isArray(query) || Object.keys(query).length > 30) errors.push("Enter query parameters as a JSON object with up to 30 fields.");
+      } catch {
+        errors.push("Enter query parameters as valid JSON.");
+      }
+      const useInput = node.config.use_input_as_body === true;
+      if (node.config.use_input_as_body !== undefined && typeof node.config.use_input_as_body !== "boolean") errors.push("Choose whether to use the connected input as the request body.");
+      if (method === "GET" && (useInput || Boolean(String(node.config.body_json ?? "").trim()))) errors.push("GET requests cannot include a request body.");
+      if (useInput && String(node.config.body_json ?? "").trim()) errors.push("Choose connected input or a fixed JSON body, not both.");
+      if (String(node.config.body_json ?? "").trim()) {
+        try { JSON.parse(String(node.config.body_json)); } catch { errors.push("Enter the request body as valid JSON."); }
+      }
+      if (useInput && !connections.some((connection) => connection.target === node.id)) errors.push("Connect a previous step to provide the HTTP request body.");
+      if (node.config.accept !== undefined && node.config.accept !== "application/json" && node.config.accept !== "text/plain") errors.push("Choose JSON or plain text as the response format.");
+      continue;
+    }
     const operation = providerNodeByType.get(node.type);
     if (!operation) continue;
     if (!runnableNodeTypes.has(node.type)) {
@@ -219,9 +277,71 @@ function validateDefinition(
       if (typeof node.config.spreadsheet_id !== "string" || !node.config.spreadsheet_id.trim()) errors.push("Enter a Google spreadsheet ID.");
       if (typeof node.config.range !== "string" || !node.config.range.trim()) errors.push("Enter a Google Sheets range.");
       if (!Array.isArray(node.config.values) || !node.config.values.length) errors.push("Add at least one cell value for the new row.");
-    } else {
+    } else if (node.type === "action.google_sheets.read_rows") {
+      if (typeof node.config.spreadsheet_id !== "string" || !node.config.spreadsheet_id.trim()) errors.push("Enter a Google spreadsheet ID.");
+      if (typeof node.config.range !== "string" || !node.config.range.trim()) errors.push("Enter a Google Sheets range.");
+      if (node.config.value_render_option !== undefined && !["FORMATTED_VALUE", "UNFORMATTED_VALUE", "FORMULA"].includes(String(node.config.value_render_option))) errors.push("Choose a supported value format.");
+    } else if (node.type === "action.slack.send_message") {
       if (typeof node.config.channel !== "string" || !/^[A-Z0-9]{2,80}$/.test(node.config.channel)) errors.push("Enter a Slack channel ID.");
       if (typeof node.config.text !== "string" || !node.config.text.trim()) errors.push("Enter a Slack message.");
+    } else if (node.type === "action.gmail.send_email") {
+      if (typeof node.config.to !== "string" || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(node.config.to)) errors.push("Enter one valid recipient email address.");
+      if (typeof node.config.subject !== "string" || !node.config.subject.trim() || /[\r\n]/.test(node.config.subject)) errors.push("Enter an email subject without line breaks.");
+      if (typeof node.config.body !== "string" || !node.config.body.trim()) errors.push("Enter an email message body.");
+    } else if (node.type === "action.google_calendar.create_event") {
+      const start = typeof node.config.start === "string" ? Date.parse(node.config.start) : Number.NaN;
+      const end = typeof node.config.end === "string" ? Date.parse(node.config.end) : Number.NaN;
+      if (typeof node.config.calendar_id !== "string" || !/^[A-Za-z0-9._%+-]{1,320}$/.test(node.config.calendar_id) || [".", ".."].includes(node.config.calendar_id)) errors.push("Enter a valid Google Calendar ID or use primary.");
+      if (typeof node.config.summary !== "string" || !node.config.summary.trim()) errors.push("Enter an event title.");
+      if (!Number.isFinite(start) || !/(Z|[+-]\d{2}:\d{2})$/.test(String(node.config.start))) errors.push("Choose a start time with a time zone.");
+      if (!Number.isFinite(end) || !/(Z|[+-]\d{2}:\d{2})$/.test(String(node.config.end))) errors.push("Choose an end time with a time zone.");
+      if (Number.isFinite(start) && Number.isFinite(end) && end <= start) errors.push("Event end must be after the start.");
+    } else if (node.type === "action.notion.create_page") {
+      if (typeof node.config.parent_page_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(node.config.parent_page_id)) errors.push("Enter a Notion parent page ID.");
+      if (typeof node.config.title !== "string" || !node.config.title.trim()) errors.push("Enter a page title.");
+      if (node.config.content !== undefined && typeof node.config.content !== "string") errors.push("Enter valid page content.");
+    } else if (node.type === "action.airtable.create_record") {
+      if (typeof node.config.base_id !== "string" || !/^app[A-Za-z0-9]{10,40}$/.test(node.config.base_id)) errors.push("Enter a valid Airtable base ID.");
+      if (typeof node.config.table !== "string" || !node.config.table.trim() || /[\/\\\r\n\0]/.test(node.config.table)) errors.push("Enter a valid Airtable table name or ID.");
+      try {
+        const fields: unknown = JSON.parse(String(node.config.fields_json ?? ""));
+        if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.values(fields as Record<string, unknown>).length === 0 || Object.values(fields as Record<string, unknown>).some((value) => value !== null && typeof value === "object")) errors.push("Enter Airtable fields as a non-empty JSON object of scalar values.");
+      } catch {
+        errors.push("Enter Airtable fields as valid JSON.");
+      }
+    } else if (node.type === "action.telegram.send_message") {
+      if (typeof node.config.chat_id !== "string" || !/^(?:-?\d{1,20}|@[A-Za-z0-9_]{5,32})$/.test(node.config.chat_id)) errors.push("Enter a Telegram chat ID or channel username.");
+      if (typeof node.config.text !== "string" || !node.config.text.trim()) errors.push("Enter a Telegram message.");
+    } else if (node.type === "action.discord.send_message") {
+      if (typeof node.config.channel_id !== "string" || !/^\d{17,20}$/.test(node.config.channel_id)) errors.push("Enter a Discord channel ID.");
+      if (typeof node.config.content !== "string" || !node.config.content.trim()) errors.push("Enter a Discord message.");
+    } else if (node.type === "action.stripe.create_customer") {
+      if (typeof node.config.email !== "string" || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(node.config.email)) errors.push("Enter a valid customer email address.");
+    } else if (node.type === "action.stripe.create_payment_link") {
+      if (typeof node.config.price_id !== "string" || !/^price_[A-Za-z0-9]{6,100}$/.test(node.config.price_id)) errors.push("Enter a valid price ID.");
+      if (typeof node.config.quantity !== "number" || !Number.isInteger(node.config.quantity) || node.config.quantity < 1 || node.config.quantity > 100) errors.push("Enter a quantity from 1 to 100.");
+    } else if (node.type === "action.supabase.insert_row") {
+      if (typeof node.config.table !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(node.config.table)) errors.push("Enter a valid Supabase table name.");
+      try {
+        const values: unknown = JSON.parse(String(node.config.values_json ?? ""));
+        if (!values || typeof values !== "object" || Array.isArray(values) || Object.keys(values).length === 0 || Object.values(values as Record<string, unknown>).some((value) => value !== null && typeof value === "object")) errors.push("Enter a non-empty JSON object of scalar row values.");
+      } catch {
+        errors.push("Enter row values as valid JSON.");
+      }
+    } else if (node.type === "action.supabase.read_rows") {
+      if (typeof node.config.table !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(node.config.table)) errors.push("Enter a valid Supabase table name.");
+      const columns = typeof node.config.select_columns === "string" ? node.config.select_columns.split(",").map((column) => column.trim()) : [];
+      if (!columns.length || columns.length > 20 || columns.some((column) => column !== "*" && !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(column))) errors.push("Choose * or up to 20 column names.");
+      if (typeof node.config.limit !== "number" || !Number.isInteger(node.config.limit) || node.config.limit < 1 || node.config.limit > 500) errors.push("Choose a row limit from 1 to 500.");
+      const filterColumn = String(node.config.filter_column ?? "");
+      const filterOperator = String(node.config.filter_operator ?? "");
+      const filterValue = String(node.config.filter_value ?? "");
+      if ([filterColumn, filterOperator, filterValue].some(Boolean)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(filterColumn)) errors.push("Enter a valid filter column.");
+        if (!["eq", "neq", "gt", "gte", "lt", "lte", "is"].includes(filterOperator)) errors.push("Choose a supported filter operator.");
+        if (!/^[A-Za-z0-9_@.-]{1,200}$/.test(filterValue)) errors.push("Enter a simple filter value.");
+        if (filterOperator === "is" && !["true", "false", "null"].includes(filterValue)) errors.push("The is filter accepts true, false, or null.");
+      }
     }
   }
 
@@ -309,6 +429,12 @@ export default function WorkflowEditorPage() {
   const [providerCatalogLoaded, setProviderCatalogLoaded] = useState(false);
   const [providerCatalogError, setProviderCatalogError] = useState("");
   const [runnableNodeTypeList, setRunnableNodeTypeList] = useState<string[]>([]);
+  const [approvedHttpHosts, setApprovedHttpHosts] = useState<string[]>([]);
+  const [aiProviderStatus, setAIProviderStatus] = useState<AIProviderStatus[]>([]);
+  const [aiProviderStatusError, setAIProviderStatusError] = useState("");
+  const [aiModelOptions, setAIModelOptions] = useState<Record<string, AIProviderModel[]>>({});
+  const [aiModelError, setAIModelError] = useState<{ provider: string; message: string } | null>(null);
+  const [aiProviderStatusWorkspaceId, setAIProviderStatusWorkspaceId] = useState("");
   const [executionSteps, setExecutionSteps] = useState<ExecutionStep[]>([]);
   const [executionStatus, setExecutionStatus] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -444,6 +570,7 @@ export default function WorkflowEditorPage() {
         setCanManageConnections(connectionResult.status === "fulfilled" && connectionResult.value.can_manage);
         const providers = catalogResult.status === "fulfilled" ? catalogResult.value : [];
         const capabilities = capabilityResult.status === "fulfilled" ? capabilityResult.value.nodes : [];
+        setApprovedHttpHosts(capabilityResult.status === "fulfilled" ? capabilityResult.value.approved_http_hosts ?? [] : []);
         setProviderCatalog(providers);
         setNodeCapabilities(capabilities);
         setProviderCatalogLoaded(catalogResult.status === "fulfilled" && capabilityResult.status === "fulfilled");
@@ -548,12 +675,22 @@ export default function WorkflowEditorPage() {
   const catalogNodeByType = useMemo(() => new Map(catalogNodes.map((node) => [node.type, node])), [catalogNodes]);
   const providerNodeByType = useMemo(() => new Map(catalogNodes.filter((node) => node.provider && node.type.startsWith("action.")).map((node) => [node.type, node])), [catalogNodes]);
   const supportedNodeTypes = useMemo(() => new Set([...coreNodeTypes, ...runnableNodeTypes]), [runnableNodeTypes]);
-  const validation = useMemo(() => validateDefinition(definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType), [definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType]);
+  const validation = useMemo(() => validateDefinition(definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType, approvedHttpHosts), [definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType, approvedHttpHosts]);
+  const selectedAIProvider = selectedNode?.type === "ai.model" ? String(selectedNode.config.provider ?? "") : "";
+  const aiProviderStatusLoaded = aiProviderStatusWorkspaceId === workflow?.workspace_id;
+  const workspaceAIProviderStatus = useMemo(() => aiProviderStatusLoaded ? aiProviderStatus : [], [aiProviderStatusLoaded, aiProviderStatus]);
+  const selectedAIProviderConfigured = workspaceAIProviderStatus.some((status) => status.provider === selectedAIProvider && status.configured);
+  const selectedAIModelError = aiModelError?.provider === selectedAIProvider ? aiModelError.message : "";
+  const missingAIProviderNodes = useMemo(() => definition.nodes.filter((node) => {
+    if (node.type !== "ai.model") return false;
+    const provider = String(node.config.provider ?? "");
+    return !aiProviderStatusLoaded || !workspaceAIProviderStatus.some((status) => status.provider === provider && status.configured);
+  }), [definition.nodes, workspaceAIProviderStatus, aiProviderStatusLoaded]);
   const missingConnectionNodes = useMemo(() => definition.nodes.filter((node) => {
     const descriptor = providerNodeByType.get(node.type);
     return Boolean(descriptor && runnableNodeTypes.has(node.type) && !nodeHasConnection(node, descriptor, connections));
   }), [definition.nodes, providerNodeByType, runnableNodeTypes, connections]);
-  const workflowReady = validation.isValid && missingConnectionNodes.length === 0;
+  const workflowReady = validation.isValid && missingConnectionNodes.length === 0 && missingAIProviderNodes.length === 0;
   const aiBuildInProgress = aiBuildState === "building";
   const nodesById = useMemo(() => new Map(definition.nodes.map((node) => [node.id, node])), [definition.nodes]);
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -577,7 +714,9 @@ export default function WorkflowEditorPage() {
     : undefined;
   const selectedIntegrationId = (selectedNode ? appSetupByNodeId[selectedNode.id] : undefined) ?? selectedNangoProvider?.integrations[0]?.id ?? "";
   const selectedAvailability = selectedDescriptor && selectedNode
-    ? selectedDescriptor.provider && (selectedDescriptor.connectorOnly || runnableNodeTypes.has(selectedNode.type))
+    ? selectedNode.type === "ai.model"
+      ? selectedAIProviderConfigured ? "live" : "needs_connection"
+      : selectedDescriptor.provider && (selectedDescriptor.connectorOnly || runnableNodeTypes.has(selectedNode.type))
       ? nodeHasConnection(selectedNode, selectedDescriptor, connections) ? "live" : "needs_connection"
       : nodeAvailability(selectedDescriptor, runnableNodeTypes, connections)
     : "coming_soon";
@@ -586,6 +725,44 @@ export default function WorkflowEditorPage() {
       && connection.nango_integration_id)
     : [];
   const runnableProviderNames = [...new Set(catalogNodes.filter((node) => node.type.startsWith("action.") && runnableNodeTypes.has(node.type)).map((node) => node.title.split(" · ")[0]))];
+
+  useEffect(() => {
+    if (!accessToken || !workflow?.workspace_id) return;
+    let active = true;
+    void apiRequest<{ providers: AIProviderStatus[] }>(`/ai/provider-status?workspace_id=${encodeURIComponent(workflow.workspace_id)}`, accessToken)
+      .then((result) => {
+        if (active) {
+          setAIProviderStatus(result.providers);
+          setAIProviderStatusError("");
+          setAIProviderStatusWorkspaceId(workflow.workspace_id);
+        }
+      })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setAIProviderStatus([]);
+          setAIProviderStatusError(requestError instanceof Error ? requestError.message : "Could not check AI provider setup.");
+          setAIProviderStatusWorkspaceId(workflow.workspace_id);
+        }
+      });
+    return () => { active = false; };
+  }, [accessToken, workflow?.workspace_id]);
+
+  useEffect(() => {
+    if (!accessToken || !workflow?.workspace_id || selectedNode?.type !== "ai.model" || !selectedAIProvider || !aiProviderStatusLoaded || !selectedAIProviderConfigured) return;
+    let active = true;
+    void apiRequest<{ provider: string; models: AIProviderModel[] }>(
+      `/ai/models?workspace_id=${encodeURIComponent(workflow.workspace_id)}&provider=${encodeURIComponent(selectedAIProvider)}`,
+      accessToken,
+    ).then((result) => {
+      if (active) {
+        setAIModelOptions((current) => ({ ...current, [selectedAIProvider]: result.models }));
+        setAIModelError((current) => current?.provider === selectedAIProvider ? null : current);
+      }
+    }).catch((requestError: unknown) => {
+      if (active) setAIModelError({ provider: selectedAIProvider, message: requestError instanceof Error ? requestError.message : "Could not load models for this provider." });
+    });
+    return () => { active = false; };
+  }, [accessToken, workflow?.workspace_id, selectedNode?.id, selectedNode?.type, selectedAIProvider, selectedAIProviderConfigured, aiProviderStatusLoaded]);
 
   async function saveWorkflow() {
     if (!accessToken || !workflow || aiBuildInProgress) return;
@@ -702,6 +879,11 @@ export default function WorkflowEditorPage() {
 
   async function runWorkflow() {
     if (!accessToken || !workflow || aiBuildInProgress || hasUnsavedChanges || !validation.isValid || !workflow.current_version_id) return;
+    if (missingAIProviderNodes.length) {
+      setError("Add a key for each selected AI provider in Settings before running this workflow.");
+      setNotice("");
+      return;
+    }
     if (missingConnectionNodes.length) {
       setRunConnectionWarning(true);
       setError("");
@@ -763,7 +945,20 @@ export default function WorkflowEditorPage() {
         ...(type === "data.rename_fields" ? { source_field: "", target_field: "" } : {}),
         ...(descriptor?.provider ? { connection_record_id: "" } : {}),
         ...(type === "action.google_sheets.append_row" ? { spreadsheet_id: "", range: "Sheet1!A1", values: [""] } : {}),
+        ...(type === "action.google_sheets.read_rows" ? { spreadsheet_id: "", range: "Sheet1!A1:Z100", value_render_option: "FORMATTED_VALUE" } : {}),
         ...(type === "action.slack.send_message" ? { channel: "", text: "" } : {}),
+        ...(type === "action.gmail.send_email" ? { to: "", subject: "", body: "" } : {}),
+        ...(type === "action.google_calendar.create_event" ? { calendar_id: "primary", summary: "", start: "", end: "", description: "" } : {}),
+        ...(type === "action.notion.create_page" ? { parent_page_id: "", title: "", content: "" } : {}),
+        ...(type === "action.airtable.create_record" ? { base_id: "", table: "", fields_json: "{}" } : {}),
+        ...(type === "action.telegram.send_message" ? { chat_id: "", text: "" } : {}),
+        ...(type === "action.discord.send_message" ? { channel_id: "", content: "" } : {}),
+        ...(type === "action.stripe.create_customer" ? { email: "", name: "", description: "" } : {}),
+        ...(type === "action.stripe.create_payment_link" ? { price_id: "", quantity: 1 } : {}),
+        ...(type === "action.supabase.insert_row" ? { table: "", values_json: "{}" } : {}),
+        ...(type === "action.supabase.read_rows" ? { table: "", select_columns: "*", limit: 100, filter_column: "", filter_operator: "", filter_value: "" } : {}),
+        ...(type === "ai.model" ? { provider: "", model: "", prompt: "", max_tokens: 1024 } : {}),
+        ...(type === "action.http" ? { host: approvedHttpHosts[0] ?? "", method: "GET", path: "/", query_params_json: "{}", body_json: "", use_input_as_body: false, accept: "application/json" } : {}),
       },
       position_x: Math.max(24, Math.min(MAX_CANVAS_DIMENSION - nodeWidth - 52, x)),
       position_y: Math.max(24, Math.min(MAX_CANVAS_DIMENSION - nodeHeight - 24, y)),
@@ -954,9 +1149,13 @@ export default function WorkflowEditorPage() {
   if (!workflow) return <section className="editor-unavailable"><Link className="back-link" href="/workflows">← Workflows</Link><div className="empty-glyph" aria-hidden="true">◇</div><h1>We couldn’t open this workflow</h1><p>{error || "The workflow may have been removed or you may not have access to it."}</p><button className="button button-secondary" type="button" onClick={() => { setError(""); setLoading(true); setLoadAttempt((attempt) => attempt + 1); }}>Try again</button></section>;
 
   const runDisabled = aiBuildInProgress || running || saving || hasUnsavedChanges || !validation.isValid || !workflow.current_version_id;
+  const canRunSavedWorkflow = !runDisabled && missingConnectionNodes.length === 0 && missingAIProviderNodes.length === 0;
   const connectionWarning = missingConnectionNodes.length === 1
     ? "1 node needs a connected account before this can run."
     : `${missingConnectionNodes.length} nodes need a connected account before this can run.`;
+  const aiProviderWarning = missingAIProviderNodes.length === 1
+    ? "1 AI node needs its organization’s provider key configured."
+    : `${missingAIProviderNodes.length} AI nodes need their organization’s provider keys configured.`;
 
   return <div className="editor-page">
     <header className="editor-toolbar">
@@ -964,7 +1163,7 @@ export default function WorkflowEditorPage() {
       <div className="editor-title"><input aria-label="Workflow name" value={name} onChange={(event) => setName(event.target.value)} disabled={aiBuildInProgress} /><span className={`status-pill status-${workflow.status}`}>{workflow.status}</span></div>
       <div className="editor-actions">
         <button className="button button-secondary button-compact" type="button" onClick={() => { setSelectedNodeId(null); setPendingAddSourceId(null); setPanelTab("build"); setAdding(true); }} disabled={aiBuildInProgress}>＋ Add node</button>
-        <button className="button button-secondary button-compact" type="button" onClick={runWorkflow} disabled={runDisabled} title={hasUnsavedChanges ? "Save your changes before running." : !validation.isValid ? "Fix graph issues before running." : !workflow.current_version_id ? "Save a version before running." : missingConnectionNodes.length ? connectionWarning : "Run this saved version."}>{running ? "Queueing…" : "▶ Run saved version"}</button>
+        <button className="button button-secondary button-compact" type="button" onClick={runWorkflow} disabled={!canRunSavedWorkflow} title={hasUnsavedChanges ? "Save your changes before running." : !validation.isValid ? "Fix graph issues before running." : !workflow.current_version_id ? "Save a version before running." : missingConnectionNodes.length ? connectionWarning : missingAIProviderNodes.length ? aiProviderWarning : "Run this saved version."}>{running ? "Queueing…" : "▶ Run saved version"}</button>
         <button className="button button-primary button-compact" type="button" onClick={saveWorkflow} disabled={aiBuildInProgress || saving || !hasUnsavedChanges}>{saving ? "Saving…" : "Save version"}</button>
         {canManageConnections && !aiBuildInProgress && <details className="editor-more-actions"><summary aria-label="More workflow actions">⋯</summary><div role="menu"><button type="button" role="menuitem" onClick={() => setDeleteWorkflowOpen(true)}>Delete workflow</button></div></details>}
       </div>
@@ -985,6 +1184,10 @@ export default function WorkflowEditorPage() {
     {runConnectionWarning && <section className="run-connection-warning" role="status" aria-label="Workflow connection requirements">
       <div><strong>{connectionWarning}</strong><span>Connect the accounts below, then save a new version before running.</span></div>
       <div className="run-connection-actions">{missingConnectionNodes.map((node) => <button type="button" key={node.id} onClick={() => { setSelectedNodeId(node.id); setPanelTab("build"); setRunConnectionWarning(false); }}>{`Configure ${nodeLabel(node)}`}</button>)}</div>
+    </section>}
+    {missingAIProviderNodes.length > 0 && <section className="run-connection-warning" role="status" aria-label="AI provider key requirements">
+      <div><strong>{aiProviderWarning}</strong><span>Organization owners or admins can add keys in <Link href="/settings#ai-providers">AI provider settings</Link>.</span></div>
+      <div className="run-connection-actions">{missingAIProviderNodes.map((node) => <button type="button" key={node.id} onClick={() => { setSelectedNodeId(node.id); setPanelTab("build"); }}>{`Configure ${nodeLabel(node)}`}</button>)}</div>
     </section>}
     <div className={`editor-layout ${aiBuildInProgress ? "is-ai-building" : ""}`} aria-busy={aiBuildInProgress}>
       <section className="canvas-stage" aria-label="Workflow canvas">
@@ -1013,8 +1216,11 @@ export default function WorkflowEditorPage() {
               const label = nodeLabel(node);
               const descriptor = catalogNodeByType.get(node.type);
               const runState = runtimeNodeStatus(executionSteps.find((step) => step.node_id === node.id));
-              const isProviderNode = Boolean(descriptor?.provider);
-              const isNodeConfigured = nodeHasConnection(node, descriptor, connections);
+              const isAIModelNode = node.type === "ai.model";
+              const isProviderNode = Boolean(descriptor?.provider) || isAIModelNode;
+              const isNodeConfigured = isAIModelNode
+                ? workspaceAIProviderStatus.some((status) => status.provider === node.config.provider && status.configured)
+                : nodeHasConnection(node, descriptor, connections);
               const categoryLabel = descriptor?.category === "Triggers" ? "TRIGGER" : descriptor?.category === "Apps" ? "APP" : descriptor?.category === "AI" ? "AI" : descriptor?.category === "Logic & Control" ? "LOGIC" : "DATA";
               return <article
                 className={`editor-node ${node.type === "trigger.manual" ? "editor-node-trigger" : ""} editor-node-run-${runState} ${selectedNodeId === node.id ? "editor-node-selected" : ""} ${connectionSourceId === node.id ? "editor-node-connection-source" : ""} ${connectionSourceId && connectionSourceId !== node.id ? "editor-node-connect-target" : ""} ${aiBuildingNodeId === node.id ? "editor-node-ai-building" : ""}`}
@@ -1029,7 +1235,7 @@ export default function WorkflowEditorPage() {
                   {descriptor?.logoUrl
                     ? <ProviderLogo src={descriptor.logoUrl} name={descriptor.title} className={`editor-node-icon ${node.type === "trigger.manual" ? "" : "editor-node-icon-action"}`} />
                     : <span className={`editor-node-icon ${node.type === "trigger.manual" ? "" : "editor-node-icon-action"}`} aria-hidden="true">{descriptor?.icon ?? "◇"}</span>}
-                  <span className="editor-node-copy"><small>{categoryLabel}</small><strong>{label}</strong><span>{node.type}</span>{aiBuildingNodeId === node.id && <span className="ai-node-building-label">Building step…</span>}{isProviderNode && <span className={`editor-node-connection-state ${isNodeConfigured ? "is-configured" : "needs-connection"}`}>{isNodeConfigured ? "Configured" : "Needs connection"}</span>}</span>
+                  <span className="editor-node-copy"><small>{categoryLabel}</small><strong>{label}</strong><span>{node.type}</span>{aiBuildingNodeId === node.id && <span className="ai-node-building-label">Building step…</span>}{isProviderNode && <span className={`editor-node-connection-state ${isNodeConfigured ? "is-configured" : "needs-connection"}`}>{isNodeConfigured ? "Configured" : isAIModelNode ? "Needs provider key" : "Needs connection"}</span>}</span>
                   <span className={`editor-node-state editor-node-state-${runState}`} title={`Execution state: ${runState}`}>{runState === "idle" ? "Idle" : runState === "succeeded" ? "Succeeded" : runState === "failed" ? "Failed" : "Running"}</span>
                 </div>
                 <div className="editor-node-controls">
@@ -1052,7 +1258,7 @@ export default function WorkflowEditorPage() {
             }) : <div className="canvas-empty"><span className="empty-glyph">◇</span><h2>This workflow has no steps yet</h2><p>Start with a manual trigger, then add an action to shape the result.</p><button className="button button-primary button-compact" type="button" onClick={() => addNode("trigger.manual", "Manual Trigger")}>Add a manual trigger</button></div>}
           </div>
         </div>
-        <div className="canvas-footer"><span>{definition.nodes.length} nodes</span><span>{definition.connections.length} connections</span><span className={`canvas-readiness ${workflowReady ? "is-ready" : "needs-work"}`}>{workflowReady ? "Ready to run" : validation.isValid && missingConnectionNodes.length ? "Needs connection" : `${validation.errors.length} checks need attention`}</span><span className="sandbox-notice">{runnableProviderNames.length ? `${runnableProviderNames.join(" and ")} steps are available.` : "Only steps marked Live can run."}</span></div>
+        <div className="canvas-footer"><span>{definition.nodes.length} nodes</span><span>{definition.connections.length} connections</span><span className={`canvas-readiness ${workflowReady ? "is-ready" : "needs-work"}`}>{workflowReady ? "Ready to run" : missingAIProviderNodes.length ? "Needs AI provider key" : validation.isValid && missingConnectionNodes.length ? "Needs connection" : `${validation.errors.length} checks need attention`}</span><span className="sandbox-notice">{runnableProviderNames.length ? `${runnableProviderNames.join(" and ")} steps are available.` : "Only steps marked Live can run."}</span></div>
       </section>
       <aside className="builder-panel">
         <div className="builder-tabs" role="tablist" aria-label="Workflow sidebar">
@@ -1078,6 +1284,40 @@ export default function WorkflowEditorPage() {
           <div className="builder-heading"><div><p className="section-label">Node settings</p><h2>{nodeLabel(selectedNode)}</h2></div><button className="icon-button" type="button" aria-label="Back to node library" onClick={() => setSelectedNodeId(null)}>×</button></div>
           <p className="node-type-caption">{selectedProvider?.title.split(" · ")[0] ?? selectedDescriptor?.category ?? "Workflow node"} <span>·</span> {availabilityLabel[selectedAvailability]}</p>
           <label className="node-field">Step name<input aria-label="Step name" value={nodeLabel(selectedNode)} onChange={(event) => updateSelectedNode("label", event.target.value)} /></label>
+          {selectedNode.type === "ai.model" && <>
+            <label className="node-field">AI provider<select aria-label="AI provider" value={String(selectedNode.config.provider ?? "")} onChange={(event) => {
+              const provider = event.target.value;
+              setDefinition((current) => ({
+                ...current,
+                nodes: current.nodes.map((node) => node.id === selectedNode.id
+                  ? { ...node, config: { ...node.config, provider, model: "" } }
+                  : node),
+              }));
+            }}>
+              <option value="">Choose a provider</option>
+              {AI_PROVIDER_OPTIONS.map((provider) => <option key={provider.provider} value={provider.provider}>{provider.display_name}</option>)}
+            </select></label>
+            <label className="node-field">Model<select aria-label="AI model" value={String(selectedNode.config.model ?? "")} onChange={(event) => updateSelectedNode("model", event.target.value)} disabled={!selectedAIProviderConfigured || !aiModelOptions[selectedAIProvider]?.length}>
+              <option value="">{selectedAIProviderConfigured ? "Choose a model" : "Choose a provider with a saved key"}</option>
+              {(aiModelOptions[selectedAIProvider] ?? []).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
+            </select></label>
+            {selectedAIModelError && <p className="billing-inline-error" role="alert">{selectedAIModelError} <Link href="/settings#ai-providers">Manage provider keys</Link></p>}
+            {selectedAIProvider && !selectedAIProviderConfigured && <p className="billing-inline-error" role="status">No key is configured for this provider. <Link href="/settings#ai-providers">Manage provider keys</Link></p>}
+            {aiProviderStatusError && <p className="billing-inline-error" role="alert">{aiProviderStatusError}</p>}
+            <label className="node-field">Prompt<textarea aria-label="AI prompt" maxLength={10000} value={String(selectedNode.config.prompt ?? "")} onChange={(event) => updateSelectedNode("prompt", event.target.value)} placeholder="Describe what the model should do" rows={6} /></label>
+            <label className="node-field">Maximum output tokens<input aria-label="Maximum output tokens" type="number" min={1} max={8192} step={1} value={Number(selectedNode.config.max_tokens ?? 1024)} onChange={(event) => updateSelectedNode("max_tokens", Number(event.target.value))} /></label>
+            <p className="muted-copy">Uses the organization’s saved provider key. Connected input data is sent to the selected provider as prompt context.</p>
+          </>}
+          {selectedNode.type === "action.http" && <>
+            <label className="node-field">Approved hostname<input aria-label="HTTP approved hostname" list="http-approved-hosts" maxLength={253} value={String(selectedNode.config.host ?? "")} onChange={(event) => updateSelectedNode("host", event.target.value.toLowerCase())} placeholder={approvedHttpHosts[0] ?? "No approved hosts configured"} /><datalist id="http-approved-hosts">{approvedHttpHosts.map((host) => <option key={host} value={host} />)}</datalist></label>
+            <label className="node-field">Method<select aria-label="HTTP method" value={String(selectedNode.config.method ?? "GET")} onChange={(event) => updateSelectedNode("method", event.target.value)}><option value="GET">GET</option><option value="POST">POST</option></select></label>
+            <label className="node-field">Path<input aria-label="HTTP path" maxLength={2048} value={String(selectedNode.config.path ?? "/")} onChange={(event) => updateSelectedNode("path", event.target.value)} placeholder="/v1/items" /></label>
+            <label className="node-field">Query parameters (JSON)<textarea aria-label="HTTP query parameters JSON" maxLength={8000} value={String(selectedNode.config.query_params_json ?? "{}")} onChange={(event) => updateSelectedNode("query_params_json", event.target.value)} placeholder={'{"limit":20}'} rows={3} /></label>
+            <label className="node-field">Request body (JSON)<textarea aria-label="HTTP request body JSON" maxLength={20000} value={String(selectedNode.config.body_json ?? "")} onChange={(event) => updateSelectedNode("body_json", event.target.value)} placeholder={'{"status":"ready"}'} rows={5} /></label>
+            <label className="node-checkbox"><input type="checkbox" checked={selectedNode.config.use_input_as_body === true} onChange={(event) => updateSelectedNode("use_input_as_body", event.target.checked)} />Use connected step output as body</label>
+            <label className="node-field">Expected response format<select aria-label="HTTP response format" value={String(selectedNode.config.accept ?? "application/json")} onChange={(event) => updateSelectedNode("accept", event.target.value)}><option value="application/json">JSON</option><option value="text/plain">Plain text</option></select></label>
+            <p className="muted-copy">Only administrator-approved HTTPS hosts work. Redirects, private network targets, arbitrary auth headers, and methods other than GET/POST are blocked.</p>
+          </>}
           {selectedNode.type === "action.set" && <label className="node-field">Value to return<textarea aria-label="Value to return" value={String(selectedNode.config.value ?? "")} onChange={(event) => updateSelectedNode("value", event.target.value)} placeholder="Text to pass to the next step" rows={4} /></label>}
           {selectedNode.type === "logic.filter" && <>
             <p className="muted-copy">Input must be a list of records. Text comparisons are case-sensitive.</p>
@@ -1105,18 +1345,6 @@ export default function WorkflowEditorPage() {
             <label className="node-field">Current field<input aria-label="Current field name" value={String(selectedNode.config.source_field ?? "")} onChange={(event) => updateSelectedNode("source_field", event.target.value)} /></label>
             <label className="node-field">New field<input aria-label="New field name" value={String(selectedNode.config.target_field ?? "")} onChange={(event) => updateSelectedNode("target_field", event.target.value)} /></label>
           </>}
-          {selectedNode.type === "ai.model" && <>
-            <label className="node-field">AI provider<select aria-label="AI provider" value={String(selectedNode.config.provider ?? "")} onChange={(event) => updateSelectedNode("provider", event.target.value)}>
-              <option value="">Choose a provider</option>
-              <option value="openai">OpenAI</option>
-              <option value="anthropic">Anthropic</option>
-              <option value="openrouter">OpenRouter</option>
-              <option value="mistral">Mistral</option>
-              <option value="glm">GLM</option>
-              <option value="deepseek">DeepSeek</option>
-            </select></label>
-            {selectedNode.config.provider && <label className="node-field">Model ID<input aria-label="Model ID" value={String(selectedNode.config.model ?? "")} onChange={(event) => updateSelectedNode("model", event.target.value)} placeholder="Enter a model ID for this provider" /></label>}
-          </>}
           {selectedDescriptor?.provider && <section className={`node-app-connect-note ${nodeHasConnection(selectedNode, selectedDescriptor, connections) ? "is-configured" : "needs-connection"}`} aria-label="App connection">
             <div className="node-app-connect-heading"><strong>{nodeHasConnection(selectedNode, selectedDescriptor, connections) ? "Configured" : "Needs connection"}</strong><span>{selectedNangoProvider?.display_name ?? selectedDescriptor.title}</span></div>
             <p>A secure authorization window opens, then you’ll return to this canvas.</p>
@@ -1141,9 +1369,77 @@ export default function WorkflowEditorPage() {
               <label className="node-field">Cell range<input aria-label="Cell range" value={String(selectedNode.config.range ?? "")} onChange={(event) => updateSelectedNode("range", event.target.value)} placeholder="Sheet1!A1" /></label>
               <label className="node-field">Row values<textarea aria-label="Row values" value={Array.isArray(selectedNode.config.values) ? selectedNode.config.values.map((value) => String(value ?? "")).join("\n") : ""} onChange={(event) => updateSelectedNode("values", event.target.value.split(/\r?\n/))} placeholder="One cell value per line" rows={4} /></label>
             </>}
+            {selectedNode.type === "action.google_sheets.read_rows" && <>
+              <label className="node-field">Spreadsheet ID<input aria-label="Spreadsheet ID" value={String(selectedNode.config.spreadsheet_id ?? "")} onChange={(event) => updateSelectedNode("spreadsheet_id", event.target.value)} placeholder="Spreadsheet ID from its URL" /></label>
+              <label className="node-field">Cell range<input aria-label="Cell range" value={String(selectedNode.config.range ?? "")} onChange={(event) => updateSelectedNode("range", event.target.value)} placeholder="Sheet1!A1:Z100" /></label>
+              <label className="node-field">Value format<select aria-label="Google Sheets value format" value={String(selectedNode.config.value_render_option ?? "FORMATTED_VALUE")} onChange={(event) => updateSelectedNode("value_render_option", event.target.value)}>
+                <option value="FORMATTED_VALUE">Formatted values</option>
+                <option value="UNFORMATTED_VALUE">Unformatted values</option>
+                <option value="FORMULA">Formulas</option>
+              </select></label>
+            </>}
             {selectedNode.type === "action.slack.send_message" && <>
               <label className="node-field">Slack channel ID<input aria-label="Slack channel ID" value={String(selectedNode.config.channel ?? "")} onChange={(event) => updateSelectedNode("channel", event.target.value)} placeholder="C0123456789" /></label>
               <label className="node-field">Message<textarea aria-label="Slack message" value={String(selectedNode.config.text ?? "")} onChange={(event) => updateSelectedNode("text", event.target.value)} placeholder="Message to post" rows={4} /></label>
+            </>}
+            {selectedNode.type === "action.gmail.send_email" && <>
+              <label className="node-field">Recipient<input aria-label="Email recipient" type="email" maxLength={320} value={String(selectedNode.config.to ?? "")} onChange={(event) => updateSelectedNode("to", event.target.value)} placeholder="person@example.com" /></label>
+              <label className="node-field">Subject<input aria-label="Email subject" maxLength={998} value={String(selectedNode.config.subject ?? "")} onChange={(event) => updateSelectedNode("subject", event.target.value)} placeholder="Email subject" /></label>
+              <label className="node-field">Message<textarea aria-label="Email message" maxLength={20000} value={String(selectedNode.config.body ?? "")} onChange={(event) => updateSelectedNode("body", event.target.value)} placeholder="Plain-text email message" rows={6} /></label>
+            </>}
+            {selectedNode.type === "action.google_calendar.create_event" && <>
+              <label className="node-field">Calendar ID<input aria-label="Calendar ID" maxLength={320} value={String(selectedNode.config.calendar_id ?? "primary")} onChange={(event) => updateSelectedNode("calendar_id", event.target.value)} placeholder="primary" /></label>
+              <label className="node-field">Event title<input aria-label="Event title" maxLength={1024} value={String(selectedNode.config.summary ?? "")} onChange={(event) => updateSelectedNode("summary", event.target.value)} placeholder="Event title" /></label>
+              <label className="node-field">Starts<input aria-label="Event start" type="datetime-local" value={localDateTimeInput(selectedNode.config.start)} onChange={(event) => updateSelectedNode("start", isoDateTimeValue(event.target.value))} /></label>
+              <label className="node-field">Ends<input aria-label="Event end" type="datetime-local" value={localDateTimeInput(selectedNode.config.end)} onChange={(event) => updateSelectedNode("end", isoDateTimeValue(event.target.value))} /></label>
+              <p className="muted-copy">Times use your browser’s local time and are saved with an explicit time zone.</p>
+              <label className="node-field">Description<textarea aria-label="Event description" maxLength={8000} value={String(selectedNode.config.description ?? "")} onChange={(event) => updateSelectedNode("description", event.target.value)} placeholder="Optional event details" rows={4} /></label>
+            </>}
+            {selectedNode.type === "action.notion.create_page" && <>
+              <label className="node-field">Parent page ID<input aria-label="Notion parent page ID" value={String(selectedNode.config.parent_page_id ?? "")} onChange={(event) => updateSelectedNode("parent_page_id", event.target.value)} placeholder="Page ID from the Notion page URL" /></label>
+              <label className="node-field">Page title<input aria-label="Notion page title" maxLength={2000} value={String(selectedNode.config.title ?? "")} onChange={(event) => updateSelectedNode("title", event.target.value)} placeholder="New page title" /></label>
+              <label className="node-field">Page content<textarea aria-label="Notion page content" maxLength={2000} value={String(selectedNode.config.content ?? "")} onChange={(event) => updateSelectedNode("content", event.target.value)} placeholder="Optional plain-text content" rows={6} /></label>
+            </>}
+            {selectedNode.type === "action.airtable.create_record" && <>
+              <label className="node-field">Base ID<input aria-label="Airtable base ID" maxLength={43} value={String(selectedNode.config.base_id ?? "")} onChange={(event) => updateSelectedNode("base_id", event.target.value)} placeholder="app…" /></label>
+              <label className="node-field">Table name or ID<input aria-label="Airtable table" maxLength={200} value={String(selectedNode.config.table ?? "")} onChange={(event) => updateSelectedNode("table", event.target.value)} placeholder="Tasks" /></label>
+              <label className="node-field">Record fields (JSON)<textarea aria-label="Airtable record fields JSON" maxLength={20000} value={String(selectedNode.config.fields_json ?? "{}")} onChange={(event) => updateSelectedNode("fields_json", event.target.value)} placeholder={'{"Name":"Example","Status":"New"}'} rows={6} /></label>
+              <p className="muted-copy">Use one JSON object with scalar field values; nested objects and arrays are not supported.</p>
+            </>}
+            {selectedNode.type === "action.telegram.send_message" && <>
+              <label className="node-field">Chat ID or channel username<input aria-label="Telegram chat ID" maxLength={100} value={String(selectedNode.config.chat_id ?? "")} onChange={(event) => updateSelectedNode("chat_id", event.target.value)} placeholder="@channelname or numeric chat ID" /></label>
+              <label className="node-field">Message<textarea aria-label="Telegram message" maxLength={4096} value={String(selectedNode.config.text ?? "")} onChange={(event) => updateSelectedNode("text", event.target.value)} placeholder="Message to send" rows={4} /></label>
+            </>}
+            {selectedNode.type === "action.discord.send_message" && <>
+              <label className="node-field">Channel ID<input aria-label="Discord channel ID" maxLength={20} value={String(selectedNode.config.channel_id ?? "")} onChange={(event) => updateSelectedNode("channel_id", event.target.value)} placeholder="123456789012345678" /></label>
+              <label className="node-field">Message<textarea aria-label="Discord message" maxLength={2000} value={String(selectedNode.config.content ?? "")} onChange={(event) => updateSelectedNode("content", event.target.value)} placeholder="Message to post" rows={4} /></label>
+              <p className="muted-copy">Automatic mentions are disabled for this action.</p>
+            </>}
+            {selectedNode.type === "action.stripe.create_customer" && <>
+              <label className="node-field">Customer email<input aria-label="Customer email" type="email" maxLength={320} value={String(selectedNode.config.email ?? "")} onChange={(event) => updateSelectedNode("email", event.target.value)} placeholder="buyer@example.com" /></label>
+              <label className="node-field">Name (optional)<input aria-label="Customer name" maxLength={250} value={String(selectedNode.config.name ?? "")} onChange={(event) => updateSelectedNode("name", event.target.value)} placeholder="Customer name" /></label>
+              <label className="node-field">Description (optional)<input aria-label="Customer description" maxLength={350} value={String(selectedNode.config.description ?? "")} onChange={(event) => updateSelectedNode("description", event.target.value)} placeholder="Short description" /></label>
+            </>}
+            {selectedNode.type === "action.stripe.create_payment_link" && <>
+              <label className="node-field">Price ID<input aria-label="Stripe price ID" maxLength={100} value={String(selectedNode.config.price_id ?? "")} onChange={(event) => updateSelectedNode("price_id", event.target.value)} placeholder="price_…" /></label>
+              <label className="node-field">Quantity<input aria-label="Payment link quantity" type="number" min={1} max={100} step={1} value={Number(selectedNode.config.quantity ?? 1)} onChange={(event) => updateSelectedNode("quantity", Number(event.target.value))} /></label>
+              <p className="muted-copy">This creates a payment link in the connected account; it does not charge a customer.</p>
+            </>}
+            {selectedNode.type === "action.supabase.insert_row" && <>
+              <label className="node-field">Table<input aria-label="Supabase table" maxLength={63} value={String(selectedNode.config.table ?? "")} onChange={(event) => updateSelectedNode("table", event.target.value)} placeholder="work_items" /></label>
+              <label className="node-field">Row values (JSON)<textarea aria-label="Supabase row values JSON" maxLength={20000} value={String(selectedNode.config.values_json ?? "{}")} onChange={(event) => updateSelectedNode("values_json", event.target.value)} placeholder={'{"name":"Example","status":"ready"}'} rows={6} /></label>
+              <p className="muted-copy">Insert a row into the connected Supabase project using scalar column values.</p>
+            </>}
+            {selectedNode.type === "action.supabase.read_rows" && <>
+              <label className="node-field">Table<input aria-label="Supabase table" maxLength={63} value={String(selectedNode.config.table ?? "")} onChange={(event) => updateSelectedNode("table", event.target.value)} placeholder="work_items" /></label>
+              <label className="node-field">Columns<input aria-label="Supabase columns" maxLength={500} value={String(selectedNode.config.select_columns ?? "*")} onChange={(event) => updateSelectedNode("select_columns", event.target.value)} placeholder="id,name,status" /></label>
+              <label className="node-field">Maximum rows<input aria-label="Supabase row limit" type="number" min={1} max={500} step={1} value={Number(selectedNode.config.limit ?? 100)} onChange={(event) => updateSelectedNode("limit", Number(event.target.value))} /></label>
+              <label className="node-field">Filter column (optional)<input aria-label="Supabase filter column" maxLength={63} value={String(selectedNode.config.filter_column ?? "")} onChange={(event) => updateSelectedNode("filter_column", event.target.value)} placeholder="status" /></label>
+              <label className="node-field">Filter operator<select aria-label="Supabase filter operator" value={String(selectedNode.config.filter_operator ?? "")} onChange={(event) => updateSelectedNode("filter_operator", event.target.value)}>
+                <option value="">No filter</option><option value="eq">Equals</option><option value="neq">Does not equal</option><option value="gt">Greater than</option><option value="gte">At least</option><option value="lt">Less than</option><option value="lte">At most</option><option value="is">Is true/false/null</option>
+              </select></label>
+              <label className="node-field">Filter value (optional)<input aria-label="Supabase filter value" maxLength={200} value={String(selectedNode.config.filter_value ?? "")} onChange={(event) => updateSelectedNode("filter_value", event.target.value)} placeholder="ready" /></label>
+              <p className="muted-copy">Reads are limited to 500 rows and support simple column filters only.</p>
             </>}
           </>}
           {selectedAvailability === "coming_soon" && <div className="node-not-ready-note"><strong>Not available to use yet</strong><p>This step can be added to a draft, but it can’t run in a workflow yet.</p></div>}

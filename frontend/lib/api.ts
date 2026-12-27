@@ -79,6 +79,7 @@ export type WorkflowCapabilities = {
   manifest_version: string;
   catalog_available: boolean;
   nodes: WorkflowNodeCapability[];
+  approved_http_hosts?: string[];
 };
 
 export type Organization = {
@@ -100,6 +101,14 @@ export type Workflow = {
   current_version?: { definition: WorkflowDefinition; version_number: number } | null;
 };
 
+export type AIWorkflowPromptUsage = {
+  plan: string;
+  month_start: string;
+  monthly_limit: number;
+  prompts_used: number;
+  prompts_remaining: number;
+};
+
 export type SturdyAIStatus = {
   assistant_name: string;
   provider: string;
@@ -114,6 +123,7 @@ export type SturdyAIStatus = {
     runnable_operations: { type: string; title: string }[];
   }[];
   operations: { type: string; title: string }[];
+  prompt_usage?: AIWorkflowPromptUsage | null;
 };
 
 export type WorkflowNodeSetupNotice = {
@@ -132,6 +142,7 @@ export type WorkflowDraftReady = {
   node_setup_notices: WorkflowNodeSetupNotice[];
   auto_saved: false;
   auto_executed: false;
+  prompt_usage?: AIWorkflowPromptUsage | null;
 };
 
 export type WorkflowNeedsClarification = {
@@ -141,6 +152,7 @@ export type WorkflowNeedsClarification = {
   questions: string[];
   auto_saved: false;
   auto_executed: false;
+  prompt_usage?: AIWorkflowPromptUsage | null;
 };
 
 export type WorkflowUnsupportedStep = {
@@ -156,6 +168,7 @@ export type WorkflowUnsupported = {
   unsupported_steps: WorkflowUnsupportedStep[];
   auto_saved: false;
   auto_executed: false;
+  prompt_usage?: AIWorkflowPromptUsage | null;
 };
 
 export type WorkflowDraftResponse = WorkflowDraftReady | WorkflowNeedsClarification | WorkflowUnsupported;

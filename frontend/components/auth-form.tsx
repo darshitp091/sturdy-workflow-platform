@@ -98,7 +98,7 @@ export function AuthForm({ mode, initialMessage = "" }: { mode: AuthMode; initia
           router.replace(getSignupNextPath());
           router.refresh();
         } else {
-          setSuccess("Check your email to verify your account. After verification, choose Standard or Pro and review the Paddle trial terms.");
+          setSuccess("Check your email to verify your account. After verification, choose Standard or Pro and review the trial and billing terms.");
         }
       } else {
         const { error } = await supabase.auth.resetPasswordForEmail(email, {

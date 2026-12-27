@@ -56,6 +56,7 @@ def test_worker_grant_resolves_connection_inside_the_execution_organization(monk
     monkeypatch.setattr(execution_worker, "get_settings", lambda: SimpleNamespace(
         execution_egress_enabled=True,
         egress_proxy_signing_key=SIGNING_KEY,
+        nango_api_key="server-only-test-nango-key",
         execution_timeout_seconds=60,
     ))
     execution = {"id": str(uuid4()), "organization_id": ORGANIZATION_ID, "workflow_id": WORKFLOW_ID}
@@ -77,6 +78,7 @@ def test_worker_refuses_cross_organization_and_incomplete_nango_connections(monk
     monkeypatch.setattr(execution_worker, "get_settings", lambda: SimpleNamespace(
         execution_egress_enabled=True,
         egress_proxy_signing_key=SIGNING_KEY,
+        nango_api_key="server-only-test-nango-key",
         execution_timeout_seconds=60,
     ))
     execution = {"id": str(uuid4()), "organization_id": ORGANIZATION_ID}

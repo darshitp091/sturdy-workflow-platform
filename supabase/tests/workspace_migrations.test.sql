@@ -2,7 +2,7 @@ create extension if not exists pgtap with schema extensions;
 
 begin;
 
-select plan(103);
+select plan(126);
 
 select has_table('public', 'support_ticket_attachments', 'support attachment metadata table exists');
 select has_table('public', 'organization_invitations', 'organization invitations table exists');
@@ -62,6 +62,29 @@ select has_function('public', 'get_dashboard_execution_metrics', array['uuid', '
 select is((select prosecdef from pg_proc where oid = 'public.get_dashboard_execution_metrics(uuid,timestamp with time zone,timestamp with time zone)'::regprocedure), false, 'dashboard metrics run as the authenticated caller so RLS stays in force');
 select ok(has_function_privilege('authenticated', 'public.get_dashboard_execution_metrics(uuid,timestamp with time zone,timestamp with time zone)', 'EXECUTE'), 'authenticated users can read their dashboard metrics');
 select ok(not has_function_privilege('anon', 'public.get_dashboard_execution_metrics(uuid,timestamp with time zone,timestamp with time zone)', 'EXECUTE'), 'anonymous users cannot read dashboard metrics');
+select has_table('public', 'ai_provider_credentials', 'BYO AI provider credentials are stored per organization');
+select has_table('public', 'ai_workflow_builder_usage', 'AI workflow-builder prompt usage is stored per organization and month');
+select ok((select relrowsecurity from pg_class where oid = 'public.ai_provider_credentials'::regclass), 'BYO AI credentials have RLS enabled');
+select ok((select relrowsecurity from pg_class where oid = 'public.ai_workflow_builder_usage'::regclass), 'AI prompt usage has RLS enabled');
+select ok(not has_table_privilege('authenticated', 'public.ai_provider_credentials', 'SELECT'), 'authenticated users cannot read encrypted AI credentials directly');
+select ok(not has_table_privilege('authenticated', 'public.ai_provider_credentials', 'INSERT'), 'authenticated users cannot write encrypted AI credentials directly');
+select ok(not has_table_privilege('anon', 'public.ai_provider_credentials', 'SELECT'), 'anonymous users cannot read encrypted AI credentials');
+select ok(not has_table_privilege('authenticated', 'public.ai_workflow_builder_usage', 'SELECT'), 'authenticated users cannot read AI usage counters directly');
+select has_function('public', 'consume_ai_workflow_builder_prompt', array['uuid', 'integer'], 'AI prompt consumption is atomic and plan-capped');
+select ok(has_function_privilege('service_role', 'public.consume_ai_workflow_builder_prompt(uuid,integer)', 'EXECUTE'), 'backend service can consume an AI builder prompt');
+select ok(not has_function_privilege('authenticated', 'public.consume_ai_workflow_builder_prompt(uuid,integer)', 'EXECUTE'), 'authenticated users cannot consume AI builder prompts directly');
+select has_function('public', 'current_organization_plan', array['uuid'], 'effective plan lookup exists for entitlement enforcement');
+select has_function('public', 'create_workspace_with_plan_limit', array['uuid', 'text'], 'workspace creation uses an atomic plan limit RPC');
+select has_function('public', 'create_organization_invitation_with_plan_limit', array['uuid', 'text', 'text', 'uuid'], 'seat reservations use an atomic invitation RPC');
+select has_trigger('public', 'support_tickets', 'support_tickets_prioritize_pro', 'Pro support tickets enter the priority queue automatically');
+select ok(has_function_privilege('authenticated', 'public.create_workspace_with_plan_limit(uuid,text)', 'EXECUTE'), 'authenticated owners and admins can request guarded workspace creation');
+select ok(has_function_privilege('service_role', 'public.create_organization_invitation_with_plan_limit(uuid,text,text,uuid)', 'EXECUTE'), 'backend service can reserve an organization seat');
+select ok(not has_function_privilege('authenticated', 'public.create_organization_invitation_with_plan_limit(uuid,text,text,uuid)', 'EXECUTE'), 'authenticated users cannot bypass the server invitation flow');
+select ok(not has_table_privilege('authenticated', 'public.workspaces', 'INSERT'), 'authenticated users cannot bypass workspace entitlement checks');
+select ok(not has_table_privilege('authenticated', 'public.organization_members', 'INSERT'), 'authenticated users cannot bypass seat reservations by inserting members');
+select ok(not has_table_privilege('authenticated', 'public.organization_members', 'UPDATE'), 'authenticated users cannot directly change organization membership roles');
+select ok(not has_table_privilege('authenticated', 'public.organization_members', 'DELETE'), 'authenticated users cannot bypass membership and seat management');
+select ok(not has_function_privilege('anon', 'public.create_workspace_with_plan_limit(uuid,text)', 'EXECUTE'), 'anonymous users cannot create workspaces');
 
 insert into auth.users (id, email)
 values

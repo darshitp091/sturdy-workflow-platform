@@ -27,13 +27,13 @@ PRODUCT_HELP_ARTICLES = [
         "id": "workflow_builder",
         "title": "Build and save workflows",
         "keywords": "workflow builder edit fields manual trigger canvas save version ai draft",
-        "content": "The current built-in workflow nodes are Manual Trigger and Edit Fields. Edit Fields emits a fixed value; it does not transform incoming data or map fields from another step. A workflow draft can be edited on the canvas. Save version is an explicit action, and a saved version must be chosen before running. AI-generated drafts are suggestions only and are not saved or run automatically.",
+        "content": "Built-in workflow nodes include Manual Trigger, Edit Fields, filter, sort, limit, field rename, and an AI completion node when its provider setup is ready. Edit Fields emits a fixed value; data operations have specific supported shapes. The AI completion node uses an organization-owned provider key, and connected input is sent to that provider as context. A workflow draft can be edited on the canvas. Saving and running are explicit user actions; AI-generated drafts are not saved or run automatically.",
     },
     {
         "id": "connect_apps",
         "title": "Connect apps and operation availability",
         "keywords": "nango integration connect oauth account app connector connection needs connection",
-        "content": "The Integrations page shows apps configured and enabled for the Sturdy environment. A configured app can be connected by a user through its Connect action; Sturdy uses Nango to handle authorization. An app appearing in the catalog or being connected does not mean every action is executable. Only specific operations with a Sturdy configuration contract and execution handler are workflow-ready. AI may include an eligible unconnected app node and mark it Needs connection; it never starts OAuth. PostgreSQL and MySQL are not guaranteed to appear in the current Nango environment.",
+        "content": "The Integrations page shows apps configured and enabled for the Sturdy environment. A configured app can be connected by a user through its Connect action; Sturdy uses an integration service to handle authorization. An app appearing in the catalog or being connected does not mean every action is executable. Gmail send email; Google Sheets append/read; Slack send message; Google Calendar create event; Notion create page; Airtable create record; Telegram send message; Discord send message; Stripe customer/payment-link actions; and bounded Supabase REST insert/read actions have defined workflow contracts. Other catalog apps may be connectable in preview without runnable actions. PostgreSQL wire-protocol connections are not supported.",
     },
     {
         "id": "workflow_runs",
@@ -56,13 +56,13 @@ PRODUCT_HELP_ARTICLES = [
     {
         "id": "billing_preview",
         "title": "Plans and billing status",
-        "keywords": "pricing plan billing subscription checkout paddle sandbox payment charge",
-        "content": "The public Pricing page describes Sturdy's plan preview. Do not promise that a plan, price, trial allowance, payment method, or live checkout is available unless the signed-in Billing section reports it. Sandbox checkout is not a live charge, and the assistant must not start a checkout or change billing settings.",
+        "keywords": "pricing plan billing subscription checkout payment charge",
+        "content": "The public Pricing page lists Standard at $49 per month and Pro at $129 per month, with their published execution, workspace, seat, and AI prompt allowances. A seven-day trial requires a payment method; no subscription charge is due during the trial, and cancellation before its end prevents the first charge. The signed-in Billing section reports whether checkout is available and which mode is configured. A preview checkout is not a live charge, and the assistant must not start checkout or change billing settings.",
     },
     {
         "id": "ai_privacy",
         "title": "AI use, privacy, and review",
-        "keywords": "ai model sturdy-v1 anyrouter upstream provider data use privacy copyright train disclosure",
-        "content": "Sturdy-v1 is the product label for AI-assisted features, not a separately trained model. Workflow drafting uses AnyRouter and may route to upstream models. Prompts are redacted on a best-effort basis, but users should not submit credentials, secrets, payment data, or sensitive personal information. Outputs may be incomplete, inaccurate, non-unique, or subject to third-party rights; users must review them. Sturdy does not claim that outputs are copyright-cleared or that upstream providers never retain or train on submitted data. The AI use notice is at /ai-usage.",
+        "keywords": "ai model sturdy-v1 configured AI provider workflow builder BYOK usage privacy copyright train disclosure",
+        "content": "Sturdy's AI workflow builder uses Sturdy's configured AI service and is metered by the organization's Standard or Pro monthly prompt allowance. AI workflow nodes use an organization-owned key for a selected supported provider (OpenAI, Anthropic, OpenRouter, Mistral, DeepSeek, or GLM/Zhipu AI); Sturdy sends the prompt and connected input to that provider, which may charge the organization's account. Keys are encrypted by Sturdy and are not stored in workflow definitions. Prompts are redacted on a best-effort basis, but users should not submit credentials, payment data, or sensitive personal information. Outputs may be incomplete, inaccurate, non-unique, or subject to third-party rights; users must review them. Sturdy does not claim that outputs are copyright-cleared or that providers never retain or train on submitted data. The AI use notice is at /ai-usage.",
     },
 ]

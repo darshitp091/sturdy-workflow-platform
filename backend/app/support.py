@@ -95,6 +95,14 @@ async def list_support_tickets(context: AuthContext, workspace_id: UUID) -> dict
             "limit": "100",
         },
     )
+    priority_rank = {"high": 2, "normal": 1, "low": 0}
+    tickets.sort(
+        key=lambda ticket: (
+            priority_rank.get(str(ticket.get("priority", "normal")), 1),
+            str(ticket.get("last_message_at", "")),
+        ),
+        reverse=True,
+    )
     return {
         "tickets": tickets,
         "role": role,

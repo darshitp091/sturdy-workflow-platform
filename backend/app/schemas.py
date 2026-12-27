@@ -121,6 +121,12 @@ class OrganizationUpdate(BaseModel):
         return value
 
 
+class AIProviderCredentialUpsert(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: str = Field(min_length=8, max_length=4096)
+
+
 class APIKeyCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -312,6 +318,14 @@ class AIWorkflowNodeSetupNotice(BaseModel):
     message: str = Field(min_length=1, max_length=500)
 
 
+class AIWorkflowPromptUsage(BaseModel):
+    plan: str
+    month_start: str
+    monthly_limit: int = Field(ge=0, le=5000)
+    prompts_used: int = Field(ge=0, le=5000)
+    prompts_remaining: int = Field(ge=0, le=5000)
+
+
 class AIWorkflowReadyResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -324,6 +338,7 @@ class AIWorkflowReadyResponse(BaseModel):
     node_setup_notices: list[AIWorkflowNodeSetupNotice] = Field(max_length=100)
     auto_saved: Literal[False]
     auto_executed: Literal[False]
+    prompt_usage: AIWorkflowPromptUsage | None = None
 
 
 class AIWorkflowClarificationResponse(BaseModel):
@@ -333,6 +348,7 @@ class AIWorkflowClarificationResponse(BaseModel):
     assistant_name: str
     message: str = Field(min_length=1, max_length=1200)
     questions: list[str] = Field(min_length=1, max_length=3)
+    prompt_usage: AIWorkflowPromptUsage | None = None
     auto_saved: Literal[False]
     auto_executed: Literal[False]
 
@@ -344,6 +360,7 @@ class AIWorkflowUnsupportedResponse(BaseModel):
     assistant_name: str
     message: str = Field(min_length=1, max_length=1200)
     unsupported_steps: list[AIWorkflowUnsupportedStep] = Field(min_length=1, max_length=10)
+    prompt_usage: AIWorkflowPromptUsage | None = None
     auto_saved: Literal[False]
     auto_executed: Literal[False]
 

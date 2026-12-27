@@ -159,7 +159,7 @@ def test_non_admin_and_non_sandbox_checkout_are_refused(monkeypatch: pytest.Monk
     with pytest.raises(HTTPException) as live_blocked:
         asyncio.run(billing.create_paddle_checkout(admin_context(), workspace_id=WORKSPACE_ID, plan="standard"))
     assert live_blocked.value.status_code == 503
-    assert "PADDLE_LIVE_CHECKOUT_ENABLED" in live_blocked.value.detail
+    assert "Live checkout is disabled" in live_blocked.value.detail
 
 
 def test_billing_status_surfaces_pending_usage_cap_without_exposing_provider_ids(monkeypatch: pytest.MonkeyPatch) -> None:

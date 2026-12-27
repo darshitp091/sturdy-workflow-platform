@@ -117,24 +117,24 @@ def _execution_limits(settings: Any) -> dict[str, int | None]:
 def _checkout_disabled_reason(settings: Any | None = None) -> str:
     settings = settings or get_settings()
     if settings.paddle_environment not in PADDLE_API_URLS:
-        return "PADDLE_ENVIRONMENT must be set to sandbox or live."
+        return "The checkout mode must be set to sandbox or live."
     if settings.paddle_api_url.rstrip("/") != PADDLE_API_URLS[settings.paddle_environment]:
-        return "The Paddle API URL does not match the selected environment."
+        return "The billing API URL does not match the selected checkout mode."
     if not settings.paddle_api_key.startswith(PADDLE_API_KEY_PREFIXES[settings.paddle_environment]):
-        return f"A Paddle {settings.paddle_environment} API key is not configured."
+        return f"A {settings.paddle_environment} billing API key is not configured."
     if not settings.paddle_webhook_secret:
-        return f"The Paddle {settings.paddle_environment} webhook secret is not configured."
+        return f"The {settings.paddle_environment} billing notification secret is not configured."
     prices = _all_price_ids(settings)
     if not all(PADDLE_PRICE_ID_PATTERN.fullmatch(value) for value in prices.values()) or len(set(prices.values())) != 4:
-        return f"Four different Paddle {settings.paddle_environment} recurring price IDs are required: trial and no-trial Standard and Pro."
+        return f"Four different {settings.paddle_environment} recurring price IDs are required for trial and no-trial Standard and Pro."
     if settings.paddle_environment == "live":
         if not settings.paddle_live_checkout_enabled:
-            return "Live checkout is disabled; explicitly enable PADDLE_LIVE_CHECKOUT_ENABLED after billing approval."
+            return "Live checkout is disabled until billing approval is complete."
         if not all(limit and limit > 0 for limit in _execution_limits(settings).values()):
             return "Live checkout requires approved positive execution limits for Standard and Pro."
         if settings.paddle_pro_execution_limit <= settings.paddle_standard_execution_limit:
             return "The approved Pro execution limit must exceed the Standard execution limit."
-    return f"Paddle {settings.paddle_environment} checkout is not ready."
+    return f"{settings.paddle_environment.title()} checkout is not ready."
 
 
 async def _workspace_billing_context(
@@ -271,7 +271,7 @@ async def _paddle_api_request(
     if checkout and not _paddle_checkout_ready(settings):
         raise HTTPException(status_code=503, detail=_checkout_disabled_reason(settings))
     if not _paddle_api_configured(settings):
-        raise HTTPException(status_code=503, detail=f"Paddle {settings.paddle_environment} API credentials are unavailable.")
+        raise HTTPException(status_code=503, detail=f"{settings.paddle_environment.title()} billing credentials are unavailable.")
     environment = settings.paddle_environment
     try:
         async with httpx.AsyncClient(timeout=20, follow_redirects=False, trust_env=False) as client:
@@ -282,21 +282,21 @@ async def _paddle_api_request(
                 json=payload,
             )
     except httpx.TimeoutException as error:
-        raise HTTPException(status_code=504, detail=f"Paddle {environment} did not respond in time.") from error
+        raise HTTPException(status_code=504, detail=f"The {environment} billing service did not respond in time.") from error
     except httpx.RequestError as error:
-        raise HTTPException(status_code=502, detail=f"Paddle {environment} is unavailable.") from error
+        raise HTTPException(status_code=502, detail=f"The {environment} billing service is unavailable.") from error
     if response.status_code in {401, 403}:
-        raise HTTPException(status_code=503, detail=f"Paddle {environment} credentials are invalid or lack the required billing permissions.")
+        raise HTTPException(status_code=503, detail=f"The {environment} billing credentials are invalid or lack the required permissions.")
     if response.status_code == 429:
-        raise HTTPException(status_code=503, detail=f"Paddle {environment} is rate-limiting requests. Try again shortly.")
+        raise HTTPException(status_code=503, detail=f"The {environment} billing service is rate-limiting requests. Try again shortly.")
     if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail=f"Paddle {environment} could not complete the billing request (HTTP {response.status_code}).")
+        raise HTTPException(status_code=502, detail=f"The {environment} billing service could not complete the request (HTTP {response.status_code}).")
     try:
         result = response.json()
     except ValueError as error:
-        raise HTTPException(status_code=502, detail=f"Paddle {environment} returned an invalid response.") from error
+        raise HTTPException(status_code=502, detail=f"The {environment} billing service returned an invalid response.") from error
     if not isinstance(result, dict) or not isinstance(result.get("data"), dict):
-        raise HTTPException(status_code=502, detail=f"Paddle {environment} returned an invalid billing response.")
+        raise HTTPException(status_code=502, detail=f"The {environment} billing service returned an invalid response.")
     return result["data"]
 
 
@@ -352,7 +352,7 @@ async def create_paddle_checkout(
         transaction = await _paddle_api_request("/transactions", transaction_payload)
         transaction_id = transaction.get("id")
         if not isinstance(transaction_id, str) or not transaction_id.startswith("txn_"):
-            raise HTTPException(status_code=502, detail=f"Paddle {settings.paddle_environment} did not return a transaction ID.")
+            raise HTTPException(status_code=502, detail="Checkout did not return a transaction reference.")
         finalized = await admin_supabase_request(
             "rest/v1/rpc/finalize_paddle_checkout",
             method="POST",
@@ -388,11 +388,11 @@ async def _current_paddle_subscription(context: AuthContext, organization: dict[
         },
     )
     if not subscriptions or subscriptions[0].get("billing_provider") != "paddle":
-        raise HTTPException(status_code=409, detail="There is no Paddle subscription to manage.")
+        raise HTTPException(status_code=409, detail="There is no subscription to manage.")
     subscription = subscriptions[0]
     subscription_id = subscription.get("billing_subscription_id")
     if not isinstance(subscription_id, str) or not subscription_id.startswith("sub_"):
-        raise HTTPException(status_code=409, detail="The Paddle subscription reference is unavailable.")
+        raise HTTPException(status_code=409, detail="The subscription reference is unavailable.")
     return subscription
 
 
@@ -403,12 +403,12 @@ def _trial_plan_change_payload(price_id: str) -> dict[str, Any]:
 def _preview_recurring_total(preview: dict[str, Any]) -> tuple[str, str]:
     details = preview.get("recurring_transaction_details")
     if not isinstance(details, dict):
-        raise HTTPException(status_code=502, detail="Paddle did not return the next recurring price preview.")
+        raise HTTPException(status_code=502, detail="The next recurring price preview is unavailable.")
     totals = details.get("totals")
     amount = totals.get("grand_total") if isinstance(totals, dict) else None
     currency = details.get("currency_code")
     if not isinstance(amount, str) or not amount.isdecimal() or not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
-        raise HTTPException(status_code=502, detail="Paddle returned an invalid recurring price preview.")
+        raise HTTPException(status_code=502, detail="The recurring price preview is invalid.")
     return amount, currency
 
 
@@ -428,7 +428,7 @@ async def preview_paddle_trial_plan(
         raise HTTPException(status_code=409, detail="This organization is already on that trial plan.")
     price_id = _trial_price_ids().get(plan)
     if not price_id or not _paddle_api_configured(get_settings()):
-        raise HTTPException(status_code=503, detail="Paddle subscription management is not configured.")
+        raise HTTPException(status_code=503, detail="Subscription management is not configured.")
     preview = await _paddle_api_request(
         f"/subscriptions/{subscription['billing_subscription_id']}/preview",
         _trial_plan_change_payload(price_id),
@@ -457,7 +457,7 @@ async def update_paddle_trial_plan(
         raise HTTPException(status_code=409, detail="This organization is already on that trial plan.")
     price_id = _trial_price_ids().get(plan)
     if not price_id or not _paddle_api_configured(get_settings()):
-        raise HTTPException(status_code=503, detail="Paddle subscription management is not configured.")
+        raise HTTPException(status_code=503, detail="Subscription management is not configured.")
 
     subscription_id = subscription["billing_subscription_id"]
     change_payload = _trial_plan_change_payload(price_id)
@@ -477,7 +477,7 @@ async def update_paddle_trial_plan(
         for item in items if isinstance(item, dict)
     ] if isinstance(items, list) else []
     if updated.get("id") != subscription_id or updated.get("status") != "trialing" or price_id not in updated_prices:
-        raise HTTPException(status_code=502, detail="Paddle did not confirm the requested trial plan change.")
+        raise HTTPException(status_code=502, detail="The requested trial plan change could not be confirmed.")
     return {"plan": plan, "status": "trialing"}
 
 
@@ -588,7 +588,7 @@ async def cancel_paddle_subscription(context: AuthContext, *, workspace_id: UUID
     subscription = await _current_paddle_subscription(context, organization)
     settings = get_settings()
     if not _paddle_api_configured(settings):
-        raise HTTPException(status_code=503, detail="Paddle subscription management is not configured.")
+        raise HTTPException(status_code=503, detail="Subscription management is not configured.")
     subscription_id = subscription["billing_subscription_id"]
     status = subscription.get("status")
     if status == "canceled":
@@ -600,7 +600,7 @@ async def cancel_paddle_subscription(context: AuthContext, *, workspace_id: UUID
         )
         return {"status": "canceled", "refund_status": refund_status, "already_canceled": True}
     if status not in PADDLE_STATUSES:
-        raise HTTPException(status_code=409, detail="The Paddle subscription cannot be canceled in its current state.")
+        raise HTTPException(status_code=409, detail="The subscription cannot be canceled in its current state.")
     if subscription.get("scheduled_cancel_at"):
         refund_status = None if status == "trialing" else await _request_full_refund(
             context=context,
@@ -662,7 +662,7 @@ async def cancel_paddle_subscription(context: AuthContext, *, workspace_id: UUID
 
 def verify_paddle_signature(raw_body: bytes, signature_header: str, secret: str, *, now: int | None = None) -> None:
     if not secret or not signature_header:
-        raise HTTPException(status_code=401, detail="Paddle webhook signature is missing.")
+        raise HTTPException(status_code=401, detail="Billing notification signature is missing.")
     timestamp: str | None = None
     signatures: list[str] = []
     for component in signature_header.split(";"):
@@ -671,20 +671,20 @@ def verify_paddle_signature(raw_body: bytes, signature_header: str, secret: str,
             continue
         if key == "ts":
             if timestamp is not None:
-                raise HTTPException(status_code=401, detail="Paddle webhook signature is invalid.")
+                raise HTTPException(status_code=401, detail="Billing notification signature is invalid.")
             timestamp = value
         elif key == "h1":
             signatures.append(value)
     if not timestamp or not signatures or not timestamp.isdecimal():
-        raise HTTPException(status_code=401, detail="Paddle webhook signature is invalid.")
+        raise HTTPException(status_code=401, detail="Billing notification signature is invalid.")
     timestamp_value = int(timestamp)
     current_time = int(datetime.now(timezone.utc).timestamp()) if now is None else now
     if abs(current_time - timestamp_value) > PADDLE_SIGNATURE_TOLERANCE_SECONDS:
-        raise HTTPException(status_code=401, detail="Paddle webhook signature has expired.")
+        raise HTTPException(status_code=401, detail="Billing notification signature has expired.")
     signed_payload = timestamp.encode("ascii") + b":" + raw_body
     expected = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
     if not any(hmac.compare_digest(expected, supplied) for supplied in signatures):
-        raise HTTPException(status_code=401, detail="Paddle webhook signature is invalid.")
+        raise HTTPException(status_code=401, detail="Billing notification signature is invalid.")
 
 
 def _webhook_subscription_data(event: dict[str, Any]) -> dict[str, Any] | None:
@@ -795,21 +795,21 @@ def _webhook_occurred_at(event: dict[str, Any]) -> str | None:
 async def handle_paddle_webhook(raw_body: bytes, signature_header: str) -> dict[str, Any]:
     settings = get_settings()
     if not _paddle_webhook_ready(settings):
-        raise HTTPException(status_code=503, detail=f"Paddle {settings.paddle_environment} webhook configuration is incomplete.")
+        raise HTTPException(status_code=503, detail=f"{settings.paddle_environment.title()} billing notification configuration is incomplete.")
     verify_paddle_signature(raw_body, signature_header, settings.paddle_webhook_secret)
     try:
         event = json.loads(raw_body)
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
-        raise HTTPException(status_code=400, detail="Paddle webhook body is invalid JSON.") from error
+        raise HTTPException(status_code=400, detail="Billing notification body is invalid JSON.") from error
     if not isinstance(event, dict):
-        raise HTTPException(status_code=400, detail="Paddle webhook body is invalid.")
+        raise HTTPException(status_code=400, detail="Billing notification body is invalid.")
     event_id = event.get("event_id")
     event_type = event.get("event_type")
     if not isinstance(event_id, str) or not event_id.startswith("evt_") or not isinstance(event_type, str):
-        raise HTTPException(status_code=400, detail="Paddle webhook event identifiers are invalid.")
+        raise HTTPException(status_code=400, detail="Billing notification event identifiers are invalid.")
     occurred_at = _webhook_occurred_at(event)
     if occurred_at is None:
-        raise HTTPException(status_code=400, detail="Paddle webhook occurred_at must be an RFC 3339 timestamp with a timezone.")
+        raise HTTPException(status_code=400, detail="Billing notification occurred_at must be an RFC 3339 timestamp with a time zone.")
 
     subscription_data = _webhook_subscription_data(event)
     if subscription_data is not None:
@@ -891,7 +891,7 @@ async def handle_paddle_webhook(raw_body: bytes, signature_header: str) -> dict[
             if linked_subscriptions:
                 organization_id = str(linked_subscriptions[0].get("organization_id", "")) or None
         if paid and (not isinstance(transaction_id, str) or not transaction_id.startswith("txn_") or not isinstance(subscription_id, str) or not subscription_id.startswith("sub_") or organization_id is None):
-            raise HTTPException(status_code=503, detail="A completed Paddle transaction could not be matched to its Sturdy subscription.")
+            raise HTTPException(status_code=503, detail="A completed payment could not be matched to its Sturdy subscription.")
         currency_code = transaction_data.get("currency_code")
         if not isinstance(currency_code, str) or not re.fullmatch(r"[A-Z]{3}", currency_code):
             currency_code = None

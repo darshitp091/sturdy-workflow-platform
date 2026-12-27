@@ -82,12 +82,24 @@ class FakeClient:
 def install_workspace_and_ai_mocks(monkeypatch: pytest.MonkeyPatch, content: str | list[str]) -> dict[str, object]:
     observed: dict[str, object] = {}
     response_index = [0]
+    prompt_usage = [0]
 
     async def empty_provider_catalog() -> list[dict[str, object]]:
         return []
 
     monkeypatch.setattr(ai_workflows, "get_settings", configured_settings)
     monkeypatch.setattr(ai_workflows, "supabase_request", workspace_request)
+    async def fake_admin_request(path: str, **kwargs: object) -> object:
+        if path == "rest/v1/organizations":
+            return [{"plan": "standard"}]
+        if path == "rest/v1/ai_workflow_builder_usage":
+            return [{"prompts_used": prompt_usage[0]}] if prompt_usage[0] else []
+        if path == "rest/v1/rpc/consume_ai_workflow_builder_prompt":
+            prompt_usage[0] += 1
+            return prompt_usage[0]
+        raise AssertionError(f"Unexpected admin request: {path}")
+
+    monkeypatch.setattr(ai_workflows, "admin_supabase_request", fake_admin_request)
     monkeypatch.setattr(ai_workflows, "list_provider_catalog", empty_provider_catalog)
     monkeypatch.setattr(ai_workflows, "_request_times", {})
     contents = content if isinstance(content, list) else [content]
@@ -101,6 +113,15 @@ def test_ai_status_is_workspace_scoped_and_lists_only_enabled_operations(monkeyp
     monkeypatch.setattr(ai_workflows, "supabase_request", workspace_request)
     monkeypatch.setattr(ai_workflows, "restricted_egress_ready", lambda: False)
 
+    async def fake_admin_request(path: str, **kwargs: object) -> object:
+        if path == "rest/v1/organizations":
+            return [{"plan": "standard"}]
+        if path == "rest/v1/ai_workflow_builder_usage":
+            return [{"prompts_used": 23}]
+        raise AssertionError(f"Unexpected admin request: {path}")
+
+    monkeypatch.setattr(ai_workflows, "admin_supabase_request", fake_admin_request)
+
     status = asyncio.run(ai_workflows.get_ai_status(member_context(), WORKSPACE_ID))
 
     assert status["assistant_name"] == "Sturdy-v1"
@@ -109,6 +130,58 @@ def test_ai_status_is_workspace_scoped_and_lists_only_enabled_operations(monkeyp
     assert {operation["type"] for operation in status["operations"]} == {
         "trigger.manual", "action.set", "logic.filter", "data.sort", "data.limit", "data.rename_fields",
     }
+    assert status["prompt_usage"] == {
+        "plan": "standard",
+        "month_start": status["prompt_usage"]["month_start"],
+        "monthly_limit": 1000,
+        "prompts_used": 23,
+        "prompts_remaining": 977,
+    }
+
+
+def test_ai_workflow_prompt_reservation_uses_plan_cap_and_rejects_exhaustion(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def pro_admin_request(path: str, **kwargs: object) -> object:
+        if path == "rest/v1/organizations":
+            return [{"plan": "pro"}]
+        if path == "rest/v1/ai_workflow_builder_usage":
+            return [{"prompts_used": 4999}]
+        if path == "rest/v1/rpc/consume_ai_workflow_builder_prompt":
+            calls.append(kwargs["payload"])
+            return 5000
+        raise AssertionError(f"Unexpected admin request: {path}")
+
+    monkeypatch.setattr(ai_workflows, "admin_supabase_request", pro_admin_request)
+    usage = asyncio.run(ai_workflows._reserve_ai_prompt(str(ORGANIZATION_ID)))
+    assert usage["monthly_limit"] == 5000
+    assert usage["prompts_used"] == 5000
+    assert usage["prompts_remaining"] == 0
+    assert calls == [{"p_organization_id": str(ORGANIZATION_ID), "p_monthly_limit": 5000}]
+
+    async def exhausted_admin_request(path: str, **kwargs: object) -> object:
+        if path == "rest/v1/organizations":
+            return [{"plan": "standard"}]
+        if path == "rest/v1/ai_workflow_builder_usage":
+            return [{"prompts_used": 1000}]
+        if path == "rest/v1/rpc/consume_ai_workflow_builder_prompt":
+            return None
+        raise AssertionError(f"Unexpected admin request: {path}")
+
+    monkeypatch.setattr(ai_workflows, "admin_supabase_request", exhausted_admin_request)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(ai_workflows._reserve_ai_prompt(str(ORGANIZATION_ID)))
+    assert error.value.status_code == 429
+
+
+def test_ai_node_is_offered_to_drafting_only_when_execution_is_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ai_workflows, "ai_node_execution_ready", lambda: False)
+    unavailable = {operation["type"] for operation in ai_workflows._available_operations([])}
+    assert "ai.model" not in unavailable
+
+    monkeypatch.setattr(ai_workflows, "ai_node_execution_ready", lambda: True)
+    available = {operation["type"] for operation in ai_workflows._available_operations([])}
+    assert "ai.model" in available
 
 
 def test_ai_disabled_message_does_not_expose_internal_configuration(monkeypatch: pytest.MonkeyPatch) -> None:

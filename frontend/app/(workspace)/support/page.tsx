@@ -374,6 +374,7 @@ export default function SupportPage() {
         <div className="support-ticket-list">
           {tickets.map((ticket) => <button className={`support-ticket-item ${ticket.id === selectedTicketId ? "is-selected" : ""}`} type="button" key={ticket.id} onClick={() => { setSelectedTicketId(ticket.id); setThreadAttachmentFile(null); }}>
             <span className={`support-ticket-status status-${ticket.status}`}>{ticket.status}</span>
+            {ticket.priority === "high" && <span className="support-ticket-priority">Priority</span>}
             <strong>{ticket.subject}</strong>
             <span className="support-ticket-meta">{ticket.category} · {displayDate(ticket.last_message_at)}</span>
           </button>)}
@@ -385,7 +386,7 @@ export default function SupportPage() {
         {detailLoading && <p className="support-muted">Loading conversation…</p>}
         {currentTicketDetail && <>
           <div className="support-thread-heading">
-            <div><span className={`support-ticket-status status-${currentTicketDetail.ticket.status}`}>{currentTicketDetail.ticket.status}</span><h2>{currentTicketDetail.ticket.subject}</h2><p>{currentTicketDetail.ticket.category} · Opened {displayDate(currentTicketDetail.ticket.created_at)}</p></div>
+            <div><span className={`support-ticket-status status-${currentTicketDetail.ticket.status}`}>{currentTicketDetail.ticket.status}</span>{currentTicketDetail.ticket.priority === "high" && <span className="support-ticket-priority">Priority support</span>}<h2>{currentTicketDetail.ticket.subject}</h2><p>{currentTicketDetail.ticket.category} · Opened {displayDate(currentTicketDetail.ticket.created_at)}</p></div>
             {canManage && <button className="button button-secondary button-compact" type="button" onClick={() => void changeStatus(currentTicketDetail.ticket.status === "closed" ? "open" : "closed")}>{currentTicketDetail.ticket.status === "closed" ? "Reopen" : "Close ticket"}</button>}
           </div>
           <div className="support-message-list">

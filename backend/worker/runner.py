@@ -1,4 +1,5 @@
 import json
+import ipaddress
 import math
 import os
 import re
@@ -34,6 +35,26 @@ PROVIDER_OPERATIONS = {
         "allow_multiple_inputs": False,
         "entrypoint": False,
     },
+    "action.google_sheets.read_rows": {
+        "provider": "google-sheet",
+        "operation": "read_rows",
+        "http_method": "GET",
+        "title": "Read rows",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "spreadsheet_id", "range"],
+        "ai_config_fields": ["spreadsheet_id", "range", "value_render_option"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "spreadsheet_id": {"type": "string", "required": True, "max_length": 200},
+            "range": {"type": "string", "required": True, "max_length": 200},
+            "value_render_option": {"type": "string", "required": False, "enum": ["FORMATTED_VALUE", "UNFORMATTED_VALUE", "FORMULA"]},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
     "action.slack.send_message": {
         "provider": "slack",
         "operation": "send_message",
@@ -52,6 +73,202 @@ PROVIDER_OPERATIONS = {
         "allow_multiple_inputs": False,
         "entrypoint": False,
     },
+    "action.gmail.send_email": {
+        "provider": "google-mail",
+        "operation": "send_email",
+        "title": "Send email",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "to", "subject", "body"],
+        "ai_config_fields": ["to", "subject", "body"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "to": {"type": "string", "required": True, "max_length": 320},
+            "subject": {"type": "string", "required": True, "max_length": 998},
+            "body": {"type": "string", "required": True, "max_length": 20000},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.google_calendar.create_event": {
+        "provider": "google-calendar",
+        "operation": "create_event",
+        "title": "Create event",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "calendar_id", "summary", "start", "end"],
+        "ai_config_fields": ["summary", "start", "end", "description"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "calendar_id": {"type": "string", "required": True, "max_length": 320},
+            "summary": {"type": "string", "required": True, "max_length": 1024},
+            "start": {"type": "string", "required": True, "max_length": 40},
+            "end": {"type": "string", "required": True, "max_length": 40},
+            "description": {"type": "string", "required": False, "max_length": 8000},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.notion.create_page": {
+        "provider": "notion",
+        "operation": "create_page",
+        "fixed_headers": {"Notion-Version": "2022-06-28"},
+        "title": "Create page",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "parent_page_id", "title"],
+        "ai_config_fields": ["parent_page_id", "title", "content"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "parent_page_id": {"type": "uuid", "required": True},
+            "title": {"type": "string", "required": True, "max_length": 2000},
+            "content": {"type": "string", "required": False, "max_length": 2000},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.airtable.create_record": {
+        "provider": "airtable",
+        "operation": "create_record",
+        "title": "Create record",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "base_id", "table", "fields_json"],
+        "ai_config_fields": ["base_id", "table", "fields_json"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "base_id": {"type": "string", "required": True, "max_length": 43},
+            "table": {"type": "string", "required": True, "max_length": 200},
+            "fields_json": {"type": "string", "required": True, "max_length": 20000},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.telegram.send_message": {
+        "provider": "telegram",
+        "operation": "send_message",
+        "title": "Send message",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "chat_id", "text"],
+        "ai_config_fields": ["chat_id", "text"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "chat_id": {"type": "string", "required": True, "max_length": 100},
+            "text": {"type": "string", "required": True, "max_length": 4096},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.discord.send_message": {
+        "provider": "discord",
+        "operation": "send_message",
+        "title": "Send channel message",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "channel_id", "content"],
+        "ai_config_fields": ["channel_id", "content"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "channel_id": {"type": "string", "required": True, "max_length": 20},
+            "content": {"type": "string", "required": True, "max_length": 2000},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.stripe.create_customer": {
+        "provider": "stripe",
+        "operation": "create_customer",
+        "body_format": "form",
+        "title": "Create customer",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "email"],
+        "ai_config_fields": ["email", "name", "description"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "email": {"type": "string", "required": True, "max_length": 320},
+            "name": {"type": "string", "required": False, "max_length": 250},
+            "description": {"type": "string", "required": False, "max_length": 350},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.stripe.create_payment_link": {
+        "provider": "stripe",
+        "operation": "create_payment_link",
+        "body_format": "form",
+        "title": "Create payment link",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "price_id", "quantity"],
+        "ai_config_fields": ["price_id", "quantity"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "price_id": {"type": "string", "required": True, "max_length": 100},
+            "quantity": {"type": "integer", "required": True, "minimum": 1, "maximum": 100},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.supabase.insert_row": {
+        "provider": "supabase",
+        "operation": "insert_row",
+        "fixed_headers": {"Prefer": "return=representation"},
+        "title": "Insert row",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "table", "values_json"],
+        "ai_config_fields": ["table", "values_json"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "table": {"type": "string", "required": True, "max_length": 63},
+            "values_json": {"type": "string", "required": True, "max_length": 20000},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.supabase.read_rows": {
+        "provider": "supabase",
+        "operation": "read_rows",
+        "http_method": "GET",
+        "title": "Read rows",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 1, "max_connections": 1, "required": True}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["connection_record_id", "table", "select_columns", "limit"],
+        "ai_config_fields": ["table", "select_columns", "limit", "filter_column", "filter_operator", "filter_value"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "connection_record_id": {"type": "uuid", "required": True},
+            "table": {"type": "string", "required": True, "max_length": 63},
+            "select_columns": {"type": "string", "required": True, "max_length": 500},
+            "limit": {"type": "integer", "required": True, "minimum": 1, "maximum": 500},
+            "filter_column": {"type": "string", "required": False, "max_length": 63},
+            "filter_operator": {"type": "string", "required": False, "max_length": 8},
+            "filter_value": {"type": "string", "required": False, "max_length": 200},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
 }
 DATA_OPERATIONS = {
     "logic.filter": "Filter items",
@@ -59,6 +276,10 @@ DATA_OPERATIONS = {
     "data.limit": "Limit items",
     "data.rename_fields": "Rename a field",
 }
+AI_NODE_TYPES = {"ai.model"}
+AI_NODE_PROVIDERS = {"openai", "anthropic", "openrouter", "mistral", "deepseek", "glm"}
+HTTP_NODE_TYPES = {"action.http"}
+HTTP_SECRET_FIELD_PATTERN = re.compile(r"(?:auth|api[_-]?key|token|secret|password|credential|cookie)", re.IGNORECASE)
 DATA_OPERATION_FIELDS = {
     "logic.filter": {"field", "operator", "value"},
     "data.sort": {"field", "direction"},
@@ -66,7 +287,7 @@ DATA_OPERATION_FIELDS = {
     "data.rename_fields": {"source_field", "target_field"},
 }
 FILTER_OPERATORS = {"equals", "not_equals", "contains", "exists", "not_exists"}
-REPLAYABLE_NODE_TYPES = {"action.set", *PROVIDER_OPERATIONS, *DATA_OPERATIONS}
+REPLAYABLE_NODE_TYPES = {"action.set", *PROVIDER_OPERATIONS, *DATA_OPERATIONS, *AI_NODE_TYPES, *HTTP_NODE_TYPES}
 WORKFLOW_NODE_TYPES = {"trigger.manual", *REPLAYABLE_NODE_TYPES}
 
 CORE_OPERATIONS = {
@@ -98,6 +319,69 @@ CORE_OPERATIONS = {
         },
         "allow_multiple_inputs": True,
         "join_semantics": "wait_for_all_parent_outputs",
+        "entrypoint": False,
+    },
+    "ai.model": {
+        "provider": None,
+        "operation": "generate_completion",
+        "title": "AI completion",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 0, "max_connections": 1, "required": False}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["prompt"],
+        "ai_config_fields": ["prompt"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "provider": {"type": "string", "required": False, "max_length": 32},
+            "model": {"type": "string", "required": False, "max_length": 200},
+            "prompt": {"type": "string", "required": True, "max_length": 10000},
+            "max_tokens": {"type": "integer", "required": False, "minimum": 1, "maximum": 8192},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.http": {
+        "provider": None,
+        "operation": "http_request",
+        "title": "HTTP Request",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 0, "max_connections": 1, "required": False}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["host", "method", "path"],
+        "ai_config_fields": ["host", "method", "path", "query_params_json", "body_json", "use_input_as_body", "accept"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "host": {"type": "string", "required": True, "max_length": 253},
+            "method": {"type": "string", "required": True, "enum": ["GET", "POST"]},
+            "path": {"type": "string", "required": True, "max_length": 2048},
+            "query_params_json": {"type": "string", "required": False, "max_length": 8000},
+            "body_json": {"type": "string", "required": False, "max_length": 20000},
+            "use_input_as_body": {"type": "boolean", "required": False},
+            "accept": {"type": "string", "required": False, "enum": ["application/json", "text/plain"]},
+        },
+        "allow_multiple_inputs": False,
+        "entrypoint": False,
+    },
+    "action.http": {
+        "provider": None,
+        "operation": "http_request",
+        "title": "HTTP Request",
+        "input_ports": [{"name": "in", "data_type": "json", "min_connections": 0, "max_connections": 1, "required": False}],
+        "output_ports": [{"name": "out", "data_type": "json", "max_connections": None}],
+        "required_output_ports": [],
+        "required_fields": ["host", "method", "path"],
+        "ai_config_fields": ["host", "method", "path", "query_params_json", "body_json", "use_input_as_body", "accept"],
+        "config_schema": {
+            "label": {"type": "string", "required": False, "max_length": 120},
+            "host": {"type": "string", "required": True, "max_length": 253},
+            "method": {"type": "string", "required": True, "enum": ["GET", "POST"]},
+            "path": {"type": "string", "required": True, "max_length": 2048},
+            "query_params_json": {"type": "string", "required": False, "max_length": 8000},
+            "body_json": {"type": "string", "required": False, "max_length": 20000},
+            "use_input_as_body": {"type": "boolean", "required": False},
+            "accept": {"type": "string", "required": False, "enum": ["application/json", "text/plain"]},
+        },
+        "allow_multiple_inputs": False,
         "entrypoint": False,
     },
     "logic.filter": {
@@ -191,7 +475,7 @@ def validate_provider_config(node_type: str, config: dict[str, Any]) -> dict[str
     except (ValueError, TypeError, AttributeError) as error:
         raise ValueError("Select a connected account before running this operation.") from error
 
-    if node_type == "action.google_sheets.append_row":
+    if node_type in {"action.google_sheets.append_row", "action.google_sheets.read_rows"}:
         spreadsheet_id = config.get("spreadsheet_id")
         sheet_range = config.get("range")
         values = config.get("values")
@@ -199,27 +483,182 @@ def validate_provider_config(node_type: str, config: dict[str, Any]) -> dict[str
             raise ValueError("Enter a valid Google spreadsheet ID.")
         if not isinstance(sheet_range, str) or not re.fullmatch(r"[A-Za-z0-9_ !:$'.,-]{1,200}", sheet_range):
             raise ValueError("Enter a valid Google Sheets range, such as Sheet1!A1.")
-        if not isinstance(values, list) or not values or len(values) > 100:
-            raise ValueError("Add between 1 and 100 cell values for the new row.")
-        if any(
-            not isinstance(value, (str, int, float, bool, type(None)))
-            or isinstance(value, float) and not math.isfinite(value)
-            or isinstance(value, str) and len(value) > 10000
-            for value in values
-        ):
-            raise ValueError("Google Sheets row values must be short JSON scalar values.")
-    else:
+        if node_type == "action.google_sheets.append_row":
+            if not isinstance(values, list) or not values or len(values) > 100:
+                raise ValueError("Add between 1 and 100 cell values for the new row.")
+            if any(
+                not isinstance(value, (str, int, float, bool, type(None)))
+                or isinstance(value, float) and not math.isfinite(value)
+                or isinstance(value, str) and len(value) > 10000
+                for value in values
+            ):
+                raise ValueError("Google Sheets row values must be short JSON scalar values.")
+    elif node_type == "action.slack.send_message":
         channel = config.get("channel")
         text = config.get("text")
         if not isinstance(channel, str) or not re.fullmatch(r"[A-Z0-9]{2,80}", channel):
             raise ValueError("Enter a Slack channel or conversation ID.")
         if not isinstance(text, str) or not text.strip() or len(text) > 10000:
             raise ValueError("Enter a Slack message with 1 to 10,000 characters.")
-
+    elif node_type == "action.gmail.send_email":
+        recipient = config.get("to")
+        subject = config.get("subject")
+        body = config.get("body")
+        if not isinstance(recipient, str) or not re.fullmatch(
+            r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+",
+            recipient,
+        ):
+            raise ValueError("Enter one valid recipient email address.")
+        if not isinstance(subject, str) or not subject.strip() or "\r" in subject or "\n" in subject:
+            raise ValueError("Enter an email subject without line breaks.")
+        if not isinstance(body, str) or not body.strip():
+            raise ValueError("Enter an email message body.")
+    elif node_type == "action.google_calendar.create_event":
+        calendar_id = config.get("calendar_id")
+        summary = config.get("summary")
+        description = config.get("description", "")
+        if not isinstance(calendar_id, str) or calendar_id in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9._%+-]{1,320}", calendar_id):
+            raise ValueError("Enter a valid Google Calendar ID or use primary.")
+        if not isinstance(summary, str) or not summary.strip():
+            raise ValueError("Enter an event title.")
+        if not isinstance(description, str):
+            raise ValueError("Enter a valid event description.")
+        start = _parse_event_datetime(config.get("start"))
+        end = _parse_event_datetime(config.get("end"))
+        if end <= start:
+            raise ValueError("Event end must be after the start.")
+    elif node_type == "action.notion.create_page":
+        try:
+            UUID(str(config.get("parent_page_id", "")))
+        except ValueError as error:
+            raise ValueError("Enter a valid Notion parent page ID.") from error
+        title = config.get("title")
+        content = config.get("content", "")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("Enter a Notion page title.")
+        if not isinstance(content, str):
+            raise ValueError("Enter valid Notion page content.")
+    elif node_type == "action.airtable.create_record":
+        base_id = config.get("base_id")
+        table = config.get("table")
+        if not isinstance(base_id, str) or not re.fullmatch(r"app[A-Za-z0-9]{10,40}", base_id):
+            raise ValueError("Enter a valid Airtable base ID.")
+        if not isinstance(table, str) or not table.strip() or table in {".", ".."} or any(char in table for char in "/\\\r\n\x00"):
+            raise ValueError("Enter a valid Airtable table name or ID.")
+        try:
+            fields = json.loads(str(config.get("fields_json", "")))
+        except json.JSONDecodeError as error:
+            raise ValueError("Enter Airtable fields as a JSON object.") from error
+        if not isinstance(fields, dict) or not fields or len(fields) > 100:
+            raise ValueError("Enter between 1 and 100 Airtable fields.")
+        if any(
+            not isinstance(key, str) or not key.strip() or len(key) > 100
+            or not isinstance(value, (str, int, float, bool, type(None)))
+            or isinstance(value, float) and not math.isfinite(value)
+            or isinstance(value, str) and len(value) > 10000
+            for key, value in fields.items()
+        ):
+            raise ValueError("Airtable fields must have short names and JSON scalar values.")
+    elif node_type == "action.telegram.send_message":
+        chat_id = config.get("chat_id")
+        text = config.get("text")
+        if not isinstance(chat_id, str) or not re.fullmatch(r"(?:-?\d{1,20}|@[A-Za-z0-9_]{5,32})", chat_id):
+            raise ValueError("Enter a Telegram chat ID or channel username.")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Enter a Telegram message.")
+    elif node_type == "action.discord.send_message":
+        channel_id = config.get("channel_id")
+        content = config.get("content")
+        if not isinstance(channel_id, str) or not re.fullmatch(r"\d{17,20}", channel_id):
+            raise ValueError("Enter a valid Discord channel ID.")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("Enter a Discord message.")
+    elif node_type == "action.stripe.create_customer":
+        email = config.get("email")
+        if not isinstance(email, str) or not re.fullmatch(
+            r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+",
+            email,
+        ):
+            raise ValueError("Enter a valid customer email address.")
+    elif node_type == "action.stripe.create_payment_link":
+        price_id = config.get("price_id")
+        quantity = config.get("quantity")
+        if not isinstance(price_id, str) or not re.fullmatch(r"price_[A-Za-z0-9]{6,100}", price_id):
+            raise ValueError("Enter a valid Stripe price ID.")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or not 1 <= quantity <= 100:
+            raise ValueError("Payment link quantity must be between 1 and 100.")
+    elif node_type == "action.supabase.insert_row":
+        _validate_supabase_table(config.get("table"))
+        fields = _parse_scalar_fields(config.get("values_json"), "Supabase")
+        if not fields:
+            raise ValueError("Enter at least one Supabase row field.")
+    else:
+        _validate_supabase_table(config.get("table"))
+        columns = config.get("select_columns")
+        if not isinstance(columns, str) or not columns.strip():
+            raise ValueError("Choose one or more Supabase columns to read.")
+        selected_columns = columns.split(",")
+        if len(selected_columns) > 20 or any(
+            column.strip() != "*" and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", column.strip())
+            for column in selected_columns
+        ):
+            raise ValueError("Use * or a comma-separated list of up to 20 column names.")
+        limit = config.get("limit")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("Supabase read limit must be between 1 and 500.")
+        filter_values = [config.get(key) for key in ("filter_column", "filter_operator", "filter_value")]
+        if any(value not in (None, "") for value in filter_values):
+            filter_column, filter_operator, filter_value = filter_values
+            if not isinstance(filter_column, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", filter_column):
+                raise ValueError("Enter a valid Supabase filter column.")
+            if filter_operator not in {"eq", "neq", "gt", "gte", "lt", "lte", "is"}:
+                raise ValueError("Choose a supported Supabase filter operator.")
+            if not isinstance(filter_value, str) or not re.fullmatch(r"[A-Za-z0-9_@.-]{1,200}", filter_value):
+                raise ValueError("Enter a safe Supabase filter value.")
+            if filter_operator == "is" and filter_value not in {"true", "false", "null"}:
+                raise ValueError("Supabase is filters support only true, false, or null.")
     return operation
 
 
-def validate_node_config(node_type: str, config: Any, *, require_required: bool = False) -> None:
+def _validate_supabase_table(value: Any) -> None:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", value):
+        raise ValueError("Enter a valid Supabase table name.")
+
+
+def _parse_scalar_fields(value: Any, provider_name: str) -> dict[str, Any]:
+    if not isinstance(value, str):
+        raise ValueError(f"Enter {provider_name} row fields as a JSON object.")
+    try:
+        fields = json.loads(value)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Enter {provider_name} row fields as a JSON object.") from error
+    if not isinstance(fields, dict) or len(fields) > 100:
+        raise ValueError(f"Enter between 1 and 100 {provider_name} row fields.")
+    if any(
+        not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", key)
+        or not isinstance(field_value, (str, int, float, bool, type(None)))
+        or isinstance(field_value, float) and not math.isfinite(field_value)
+        or isinstance(field_value, str) and len(field_value) > 10000
+        for key, field_value in fields.items()
+    ):
+        raise ValueError(f"{provider_name} row fields must use short column names and scalar values.")
+    return fields
+
+
+def _parse_event_datetime(value: Any) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("Event start and end must include an explicit time zone.")
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError as error:
+        raise ValueError("Enter event times in ISO 8601 format.") from error
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("Event start and end must include an explicit time zone.")
+    return parsed
+
+
+def validate_node_config(node_type: str, config: Any, *, require_required: bool = False, _skip_http_validation: bool = False) -> None:
     contract = NODE_CONTRACTS.get(node_type)
     if contract is None:
         raise ValueError("Node type is not registered for execution.")
@@ -274,6 +713,116 @@ def validate_node_config(node_type: str, config: Any, *, require_required: bool 
             raise ValueError(f"Node setting '{key}' is too long.")
     if node_type in DATA_OPERATIONS:
         validate_data_config(node_type, config)
+    if node_type in HTTP_NODE_TYPES and not _skip_http_validation:
+        validate_http_request_config(config)
+
+
+def validate_ai_model_config(config: Any, *, require_provider: bool = True) -> dict[str, Any]:
+    validate_node_config("ai.model", config, require_required=True)
+    provider = config.get("provider")
+    model = config.get("model")
+    prompt = config.get("prompt")
+    max_tokens = config.get("max_tokens", 1024)
+    if require_provider and (not isinstance(provider, str) or provider not in AI_NODE_PROVIDERS):
+        raise ValueError("Choose one of the supported AI providers.")
+    if require_provider and (not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", model)):
+        raise ValueError("Choose a model from the selected provider.")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("Enter an AI prompt.")
+    if type(max_tokens) is not int or not 1 <= max_tokens <= 8192:
+        raise ValueError("Choose an output limit between 1 and 8,192 tokens.")
+    return {"provider": provider, "model": model, "prompt": prompt.strip(), "max_tokens": max_tokens}
+
+
+def validate_http_request_config(config: Any, allowed_hosts: list[str] | None = None) -> dict[str, Any]:
+    validate_node_config("action.http", config, require_required=True, _skip_http_validation=True)
+    if not isinstance(config, dict):
+        raise ValueError("HTTP request settings must be an object.")
+    host = config.get("host")
+    if not isinstance(host, str) or host != host.strip().lower() or len(host) > 253:
+        raise ValueError("Enter an exact lowercase hostname from the approved list.")
+    if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", host):
+        raise ValueError("Enter a public hostname; URLs, ports, IP addresses, and wildcard hosts are not allowed.")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("IP address destinations are not allowed.")
+    if allowed_hosts is not None and host not in {item.strip().lower().rstrip(".") for item in allowed_hosts}:
+        raise ValueError("This hostname is not on the administrator-approved HTTP allowlist.")
+    method = config.get("method")
+    if method not in {"GET", "POST"}:
+        raise ValueError("Only GET and POST are supported for generic HTTP requests.")
+    path = config.get("path")
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or path.startswith("//")
+        or any(char in path for char in "?#%\\\r\n\x00")
+        or any(part in {".", ".."} for part in path.split("/"))
+    ):
+        raise ValueError("Use a relative API path without a query string, fragment, escape, or traversal segment.")
+    query_params = _parse_http_json_object(config.get("query_params_json", ""), "query parameters", maximum_items=30)
+    for key, value in query_params.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.\[\]-]{1,100}", key) or HTTP_SECRET_FIELD_PATTERN.search(key):
+            raise ValueError("HTTP query parameter names are invalid or include a credential field.")
+        if not isinstance(value, (str, int, float, bool, type(None))) or isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("HTTP query parameters must use scalar values.")
+        if isinstance(value, str) and (len(value) > 1000 or any(char in value for char in "\r\n\x00")):
+            raise ValueError("HTTP query parameter values are invalid or too long.")
+    use_input_as_body = config.get("use_input_as_body", False)
+    if not isinstance(use_input_as_body, bool):
+        raise ValueError("Choose whether to use the connected input as the request body.")
+    body_json = config.get("body_json", "")
+    if not isinstance(body_json, str):
+        raise ValueError("HTTP body must be JSON text.")
+    if method == "GET" and (use_input_as_body or body_json.strip()):
+        raise ValueError("GET requests cannot include a request body.")
+    if use_input_as_body and body_json.strip():
+        raise ValueError("Choose either connected input or a fixed JSON body, not both.")
+    if body_json.strip():
+        body = _parse_http_json_body(body_json)
+        if _contains_http_secret_field(body):
+            raise ValueError("Do not include credentials in a generic HTTP request; use a connected integration instead.")
+    accept = config.get("accept", "application/json")
+    if accept not in {"application/json", "text/plain"}:
+        raise ValueError("Choose a supported response format.")
+    body = _parse_http_json_body(body_json) if body_json.strip() else None
+    return {"host": host, "method": method, "path": path, "query_params": query_params, "body": body, "use_input_as_body": use_input_as_body, "accept": accept}
+
+
+def _parse_http_json_object(value: Any, label: str, *, maximum_items: int) -> dict[str, Any]:
+    if value in (None, ""):
+        return {}
+    if not isinstance(value, str):
+        raise ValueError(f"HTTP {label} must be JSON text.")
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Enter {label} as valid JSON.") from error
+    if not isinstance(parsed, dict) or len(parsed) > maximum_items:
+        raise ValueError(f"Enter an HTTP {label} JSON object with at most {maximum_items} fields.")
+    return parsed
+
+
+def _parse_http_json_body(value: str) -> Any:
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError as error:
+        raise ValueError("Enter the HTTP body as valid JSON.") from error
+
+
+def _contains_http_secret_field(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(
+            isinstance(key, str) and HTTP_SECRET_FIELD_PATTERN.search(key)
+            or _contains_http_secret_field(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_http_secret_field(item) for item in value)
+    return False
 
 
 def validate_data_config(node_type: str, config: dict[str, Any]) -> dict[str, Any]:
@@ -464,6 +1013,7 @@ def _call_egress_proxy(
     node_id: str,
     node_type: str,
     config: dict[str, Any],
+    input_data: Any = None,
 ) -> Any:
     proxy_url = os.environ.get("STURDY_EGRESS_PROXY_URL", "")
     grant = os.environ.get("STURDY_EGRESS_GRANT", "")
@@ -479,11 +1029,17 @@ def _call_egress_proxy(
     ):
         raise ValueError("The restricted provider proxy is not configured for this execution.")
 
-    payload = json.dumps({
+    request_payload = {
         "node_id": node_id,
         "node_type": node_type,
         "config": config,
-    }, separators=(",", ":")).encode("utf-8")
+    }
+    if node_type in AI_NODE_TYPES | HTTP_NODE_TYPES and input_data is not None:
+        input_bytes = json.dumps(input_data, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if len(input_bytes) > 16 * 1024:
+            raise ValueError("Connected input data exceeds the 16 KiB provider request limit.")
+        request_payload["input_data"] = input_data
+    payload = json.dumps(request_payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
     request = urllib.request.Request(
         f"{proxy_url.rstrip('/')}/v1/operations",
         data=payload,
@@ -526,6 +1082,18 @@ def _handle_provider_operation(node_id: str, node_type: str, config: dict[str, A
     return _call_egress_proxy(node_id, node_type, config)
 
 
+def _handle_ai_model(node_id: str, node_type: str, config: dict[str, Any], step_input: Any) -> Any:
+    validate_ai_model_config(config)
+    return _call_egress_proxy(node_id, node_type, config, step_input)
+
+
+def _handle_http_request(node_id: str, node_type: str, config: dict[str, Any], step_input: Any) -> Any:
+    validated = validate_http_request_config(config)
+    if validated["use_input_as_body"] and step_input is None:
+        raise ValueError("Connect a previous step before using its output as the HTTP request body.")
+    return _call_egress_proxy(node_id, node_type, config, step_input if validated["use_input_as_body"] else None)
+
+
 def _handle_data_operation(node_id: str, node_type: str, config: dict[str, Any], step_input: Any) -> Any:
     return run_data_operation(node_type, config, step_input)
 
@@ -533,6 +1101,8 @@ def _handle_data_operation(node_id: str, node_type: str, config: dict[str, Any],
 NODE_HANDLERS = {
     "trigger.manual": _handle_manual_trigger,
     "action.set": _handle_set_value,
+    "ai.model": _handle_ai_model,
+    "action.http": _handle_http_request,
     **{node_type: _handle_provider_operation for node_type in PROVIDER_OPERATIONS},
     **{node_type: _handle_data_operation for node_type in DATA_OPERATIONS},
 }

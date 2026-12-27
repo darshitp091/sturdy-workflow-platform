@@ -95,6 +95,9 @@ export default function AIWorkflowComposerPage() {
         body: JSON.stringify({ workspace_id: workspace.id, prompt: requestPrompt, max_drafts: 1, ai_disclosure_accepted: true }),
         signal: controller.signal,
       });
+      if (result.prompt_usage) {
+        setStatus((current) => current ? { ...current, prompt_usage: result.prompt_usage } : current);
+      }
       if (result.state === "needs_clarification") {
         setClarification(result);
         setClarificationAnswers(answersForNextRequest);
@@ -155,6 +158,11 @@ export default function AIWorkflowComposerPage() {
           <label htmlFor="ai-workflow-prompt">Describe the workflow you want to build</label>
           <textarea id="ai-workflow-prompt" maxLength={MAX_AI_PROMPT_LENGTH} rows={6} value={prompt} onChange={(event) => { setPrompt(event.target.value); setUnsupported(null); setClarification(null); setClarificationAnswers([]); setFollowUp(""); }} placeholder='When I run this workflow, set the value to "Ready for review"…' required />
           <div className="ai-composer-form-meta"><span>Be specific about the trigger, information, and outcome.</span><span>{prompt.length}/{MAX_AI_PROMPT_LENGTH}</span></div>
+          {status?.prompt_usage && <div className="ai-composer-prompt-usage" role="status">
+            {status.prompt_usage.monthly_limit > 0
+              ? <><strong>{status.prompt_usage.prompts_remaining.toLocaleString()} of {status.prompt_usage.monthly_limit.toLocaleString()} prompts left</strong><span>{status.prompt_usage.prompts_used.toLocaleString()} used this month on {status.prompt_usage.plan}.</span></>
+              : <><strong>Choose Standard or Pro to use the AI workflow builder.</strong><span>Monthly prompt allowances depend on your organization’s plan.</span></>}
+          </div>}
           <div className="ai-example-chips" aria-label="Example prompts">{examples.map((example) => <button key={example} type="button" onClick={() => { setPrompt(example); setClarification(null); setClarificationAnswers([]); setFollowUp(""); setUnsupported(null); }}>{example}</button>)}</div>
           <label className="ai-composer-consent"><input type="checkbox" checked={disclosureAccepted} onChange={(event) => setDisclosureAccepted(event.target.checked)} /><span>I understand my prompt is processed by an external AI service. I won’t include credentials or sensitive personal data.</span></label>
           {error && <div className="inline-alert" role="alert">{error}</div>}
@@ -177,7 +185,7 @@ export default function AIWorkflowComposerPage() {
             {statusCheckFailed && <button type="button" onClick={() => { setLoading(true); setStatusCheckFailed(false); setStatusRetryCount((count) => count + 1); }}>Check again</button>}
             <Link href="/workflows">Open the workflow builder</Link>
           </div>}
-          <button className="button button-primary ai-composer-submit" type="submit" disabled={loading || creating || !workspace || !status?.available || !prompt.trim() || !disclosureAccepted || Boolean(clarification && (!followUp.trim() || followUpRemaining === 0 || clarificationPromptPrefix.length + followUp.trim().length > MAX_AI_PROMPT_LENGTH))}>{requestPhase === "drafting" ? "Preparing your draft…" : requestPhase === "opening" ? "Opening your canvas…" : loading ? "Checking availability…" : clarification ? "Answer and build" : unsupported ? "Try a supported request" : "Build workflow"}<span aria-hidden="true">↗</span></button>
+          <button className="button button-primary ai-composer-submit" type="submit" disabled={loading || creating || !workspace || !status?.available || !status.prompt_usage?.monthly_limit || status.prompt_usage.prompts_remaining <= 0 || !prompt.trim() || !disclosureAccepted || Boolean(clarification && (!followUp.trim() || followUpRemaining === 0 || clarificationPromptPrefix.length + followUp.trim().length > MAX_AI_PROMPT_LENGTH))}>{requestPhase === "drafting" ? "Preparing your draft…" : requestPhase === "opening" ? "Opening your canvas…" : loading ? "Checking availability…" : clarification ? "Answer and build" : unsupported ? "Try a supported request" : "Build workflow"}<span aria-hidden="true">↗</span></button>
         </form>
       </section>
       <aside className="ai-composer-aside">

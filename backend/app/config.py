@@ -42,6 +42,8 @@ class Settings:
     support_ai_api_url: str
     support_ai_api_format: str
     support_ai_model: str
+    ai_credential_encryption_key: str
+    http_request_allowed_hosts: list[str]
     sentry_dsn: str
     sentry_environment: str
     sentry_release: str
@@ -75,6 +77,12 @@ def _positive_int_setting(name: str) -> int | None:
     return value if 0 < value <= 2_147_483_647 else None
 
 
+def _execution_limit_setting(name: str, default: int) -> int | None:
+    if name not in os.environ:
+        return default
+    return _positive_int_setting(name)
+
+
 def get_settings() -> Settings:
     url = os.getenv("SUPABASE_URL", "").rstrip("/")
     anon_key = os.getenv("SUPABASE_PUBLISHABLE_KEY", "") or os.getenv("SUPABASE_ANON_KEY", "")
@@ -83,6 +91,7 @@ def get_settings() -> Settings:
         "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
     )
     sentry_projects = os.getenv("SENTRY_ALLOWED_PROJECT_IDS", "")
+    http_allowed_hosts = os.getenv("HTTP_REQUEST_ALLOWED_HOSTS", "")
     try:
         timeout_seconds = int(os.getenv("EXECUTION_TIMEOUT_SECONDS", "60"))
     except ValueError:
@@ -109,8 +118,8 @@ def get_settings() -> Settings:
         paddle_standard_trial_price_id=os.getenv("PADDLE_STANDARD_TRIAL_PRICE_ID", ""),
         paddle_pro_trial_price_id=os.getenv("PADDLE_PRO_TRIAL_PRICE_ID", ""),
         paddle_live_checkout_enabled=os.getenv("PADDLE_LIVE_CHECKOUT_ENABLED", "false").strip().lower() in {"1", "true", "yes"},
-        paddle_standard_execution_limit=_positive_int_setting("PADDLE_STANDARD_EXECUTION_LIMIT"),
-        paddle_pro_execution_limit=_positive_int_setting("PADDLE_PRO_EXECUTION_LIMIT"),
+        paddle_standard_execution_limit=_execution_limit_setting("PADDLE_STANDARD_EXECUTION_LIMIT", 10_000),
+        paddle_pro_execution_limit=_execution_limit_setting("PADDLE_PRO_EXECUTION_LIMIT", 100_000),
         resend_api_key=os.getenv("RESEND_API_KEY", ""),
         resend_from=os.getenv("RESEND_FROM", ""),
         support_inbox_email=os.getenv("SUPPORT_INBOX_EMAIL", ""),
@@ -121,6 +130,8 @@ def get_settings() -> Settings:
         support_ai_api_url=os.getenv("SUPPORT_AI_API_URL", "https://bansos.gratis/v1").rstrip("/"),
         support_ai_api_format=os.getenv("SUPPORT_AI_API_FORMAT", "chat_completions").strip().lower(),
         support_ai_model=os.getenv("SUPPORT_AI_MODEL", "gpt-6.2-sol").strip() or "gpt-6.2-sol",
+        ai_credential_encryption_key=os.getenv("AI_CREDENTIAL_ENCRYPTION_KEY", "").strip(),
+        http_request_allowed_hosts=[host.strip().lower().rstrip(".") for host in http_allowed_hosts.split(",") if host.strip()],
         sentry_dsn=os.getenv("SENTRY_DSN", ""),
         sentry_environment=os.getenv("SENTRY_ENVIRONMENT", "development"),
         sentry_release=os.getenv("SENTRY_RELEASE", ""),

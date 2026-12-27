@@ -12,6 +12,13 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.ai_workflows import generate_workflow_drafts, get_ai_status
+from app.ai_credentials import (
+    delete_ai_provider_credential,
+    get_ai_provider_key,
+    list_ai_provider_credentials,
+    list_provider_models,
+    save_ai_provider_credential,
+)
 from app.auth import ApiKeyContext, AuthContext, require_api_key, require_auth
 from app.billing import (
     cancel_paddle_subscription,
@@ -27,6 +34,8 @@ from app.integrations import (
     complete_connection,
     create_connect_session,
     disconnect_connection,
+    ai_node_execution_ready,
+    http_node_execution_ready,
     list_provider_catalog,
     list_workspace_connections,
     list_workspace_node_capabilities,
@@ -40,6 +49,7 @@ from app.product_help import (
 from app.schemas import (
     AIWorkflowDraftResponse,
     AIWorkflowDraftRequest,
+    AIProviderCredentialUpsert,
     APIKeyCreate,
     BillingCheckoutRequest,
     BillingTrialPlanRequest,
@@ -80,12 +90,16 @@ from app.support import (
 from app.service_store import admin_supabase_request
 from app.supabase_client import supabase_request
 from worker.runner import (
+    AI_NODE_TYPES,
     DATA_OPERATIONS,
+    HTTP_NODE_TYPES,
     MAX_INPUT_BYTES,
     PROVIDER_OPERATIONS,
     REPLAYABLE_NODE_TYPES,
     WORKFLOW_NODE_TYPES,
+    validate_ai_model_config,
     validate_data_config,
+    validate_http_request_config,
     validate_provider_config,
 )
 
@@ -152,7 +166,7 @@ async def paddle_webhook(
     request: Request,
     signature: str | None = Header(default=None, alias="Paddle-Signature"),
 ) -> dict[str, Any]:
-    raw_body = await _read_request_body_limited(request, 1024 * 1024, "Paddle webhook payload is too large.")
+    raw_body = await _read_request_body_limited(request, 1024 * 1024, "Billing notification payload is too large.")
     return await handle_paddle_webhook(raw_body, signature or "")
 
 
@@ -438,6 +452,99 @@ async def _organization_role(context: AuthContext, organization_id: UUID) -> str
     return str(members[0].get("role", ""))
 
 
+async def _require_ai_provider_admin(context: AuthContext, organization_id: UUID) -> None:
+    role = await _organization_role(context, organization_id)
+    if role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Only an organization owner or admin can manage AI provider credentials.")
+
+
+@router.get("/organizations/{organization_id}/ai-provider-credentials")
+async def get_organization_ai_provider_credentials(
+    organization_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    await _require_ai_provider_admin(context, organization_id)
+    return await list_ai_provider_credentials(organization_id)
+
+
+@router.put("/organizations/{organization_id}/ai-provider-credentials/{provider}")
+async def put_organization_ai_provider_credential(
+    organization_id: UUID,
+    provider: str,
+    request: AIProviderCredentialUpsert,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, str]:
+    await _require_ai_provider_admin(context, organization_id)
+    return await save_ai_provider_credential(
+        organization_id,
+        provider,
+        request.api_key,
+        UUID(context.user["id"]),
+    )
+
+
+@router.delete("/organizations/{organization_id}/ai-provider-credentials/{provider}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_organization_ai_provider_credential(
+    organization_id: UUID,
+    provider: str,
+    context: AuthContext = Depends(require_auth),
+) -> Response:
+    await _require_ai_provider_admin(context, organization_id)
+    await delete_ai_provider_credential(organization_id, provider)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/organizations/{organization_id}/ai-provider-credentials/{provider}/models")
+async def get_organization_ai_provider_models(
+    organization_id: UUID,
+    provider: str,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    await _require_ai_provider_admin(context, organization_id)
+    api_key = await get_ai_provider_key(organization_id, provider)
+    return {"provider": provider, "models": await list_provider_models(provider, api_key)}
+
+
+@router.get("/ai/models")
+async def get_workspace_ai_provider_models(
+    workspace_id: UUID,
+    provider: str,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    workspaces = await supabase_request(
+        "rest/v1/workspaces",
+        context.access_token,
+        params={"select": "organization_id", "id": f"eq.{workspace_id}", "limit": "1"},
+    )
+    if not workspaces:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    organization_id = UUID(workspaces[0]["organization_id"])
+    role = await _organization_role(context, organization_id)
+    if role not in {"owner", "admin", "member"}:
+        raise HTTPException(status_code=403, detail="A workspace member is required to list AI models.")
+    api_key = await get_ai_provider_key(organization_id, provider)
+    return {"provider": provider, "models": await list_provider_models(provider, api_key)}
+
+
+@router.get("/ai/provider-status")
+async def get_workspace_ai_provider_status(
+    workspace_id: UUID,
+    context: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    workspaces = await supabase_request(
+        "rest/v1/workspaces",
+        context.access_token,
+        params={"select": "organization_id", "id": f"eq.{workspace_id}", "limit": "1"},
+    )
+    if not workspaces:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    organization_id = UUID(workspaces[0]["organization_id"])
+    role = await _organization_role(context, organization_id)
+    if role not in {"owner", "admin", "member"}:
+        raise HTTPException(status_code=403, detail="A workspace member is required to view provider status.")
+    return await list_ai_provider_credentials(organization_id)
+
+
 @router.patch("/organizations/{organization_id}")
 async def update_organization(
     organization_id: UUID,
@@ -548,19 +655,28 @@ async def invite_organization_member(
     )
     if existing:
         raise HTTPException(status_code=409, detail="An invitation for this email is already active.")
-    invitation_rows = await admin_supabase_request(
-        "rest/v1/organization_invitations",
+    invitation_result = await admin_supabase_request(
+        "rest/v1/rpc/create_organization_invitation_with_plan_limit",
         method="POST",
-        params={"select": "id,organization_id,email,role,created_at,expires_at"},
         payload={
-            "organization_id": str(organization_id),
-            "email": request.email,
-            "role": request.role,
-            "invited_by": context.user["id"],
+            "p_organization_id": str(organization_id),
+            "p_email": request.email,
+            "p_role": request.role,
+            "p_invited_by": context.user["id"],
         },
-        prefer="return=representation",
     )
-    invitation = invitation_rows[0]
+    if not isinstance(invitation_result, dict):
+        raise HTTPException(status_code=502, detail="The invitation could not be reserved.")
+    invitation_status = invitation_result.get("status")
+    if invitation_status == "seat_limit":
+        raise HTTPException(status_code=409, detail="Standard includes three total seats, including the owner. Upgrade the plan to invite more members.")
+    if invitation_status == "already_member":
+        raise HTTPException(status_code=409, detail="This person is already a member of the organization.")
+    if invitation_status == "access_denied":
+        raise HTTPException(status_code=403, detail="Only an owner or admin can invite team members.")
+    if invitation_status != "created" or not isinstance(invitation_result.get("invitation"), dict):
+        raise HTTPException(status_code=422, detail="The invitation details are not valid.")
+    invitation = invitation_result["invitation"]
     try:
         await admin_supabase_request(
             "auth/v1/invite",
@@ -818,14 +934,22 @@ async def create_workspace(
     context: AuthContext = Depends(require_auth),
 ) -> dict[str, Any]:
     result = await supabase_request(
-        "rest/v1/workspaces",
+        "rest/v1/rpc/create_workspace_with_plan_limit",
         context.access_token,
         method="POST",
-        params={"select": "id,organization_id,name,created_at"},
-        payload=request.model_dump(mode="json"),
-        prefer="return=representation",
+        payload={"p_organization_id": str(request.organization_id), "p_name": request.name},
     )
-    return result[0]
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=502, detail="The workspace could not be created.")
+    if result.get("status") == "workspace_limit":
+        raise HTTPException(status_code=409, detail="Standard includes one workspace. Upgrade to Pro to create more workspaces.")
+    if result.get("status") == "access_denied":
+        raise HTTPException(status_code=403, detail="Only an owner or admin can create a workspace.")
+    if result.get("status") == "invalid_name":
+        raise HTTPException(status_code=422, detail="Enter a valid workspace name.")
+    if result.get("status") != "created" or not isinstance(result.get("workspace"), dict):
+        raise HTTPException(status_code=502, detail="The workspace could not be created.")
+    return result["workspace"]
 
 
 @router.get("/workflows")
@@ -1035,6 +1159,10 @@ async def list_execution_steps(
         replayable = step.get("status") == "failed" and bool(node) and node_type in REPLAYABLE_NODE_TYPES
         if node_type in PROVIDER_OPERATIONS and not restricted_egress_ready():
             replayable = False
+        if node_type in AI_NODE_TYPES and not ai_node_execution_ready():
+            replayable = False
+        if node_type in HTTP_NODE_TYPES and not http_node_execution_ready():
+            replayable = False
         enriched_steps.append({
             **step,
             "node_key": node.get("node_key") if node else None,
@@ -1082,12 +1210,23 @@ async def execute_workflow(
     if not any(node.type == "trigger.manual" for node in definition.nodes):
         raise HTTPException(status_code=422, detail="Add a manual trigger before running this workflow.")
     provider_nodes = [node for node in definition.nodes if node.type in PROVIDER_OPERATIONS]
-    if provider_nodes:
-        if not restricted_egress_ready():
-            raise HTTPException(status_code=503, detail="Restricted provider egress is not configured for this deployment.")
-        for node in provider_nodes:
+    ai_nodes = [node for node in definition.nodes if node.type in AI_NODE_TYPES]
+    http_nodes = [node for node in definition.nodes if node.type in HTTP_NODE_TYPES]
+    if provider_nodes and not restricted_egress_ready():
+        raise HTTPException(status_code=503, detail="Restricted provider egress is not configured for this deployment.")
+    if ai_nodes and not ai_node_execution_ready():
+        raise HTTPException(status_code=503, detail="BYO AI provider execution is not configured for this deployment.")
+    if http_nodes and not http_node_execution_ready():
+        raise HTTPException(status_code=503, detail="Generic HTTP execution is not configured with an approved host allowlist.")
+    if provider_nodes or ai_nodes or http_nodes:
+        for node in [*provider_nodes, *ai_nodes, *http_nodes]:
             try:
-                validate_provider_config(node.type, node.config)
+                if node.type in AI_NODE_TYPES:
+                    validate_ai_model_config(node.config)
+                elif node.type in HTTP_NODE_TYPES:
+                    validate_http_request_config(node.config, get_settings().http_request_allowed_hosts)
+                else:
+                    validate_provider_config(node.type, node.config)
             except ValueError as error:
                 raise HTTPException(status_code=422, detail=str(error)) from error
     unsupported_types = sorted({
@@ -1227,11 +1366,20 @@ async def replay_execution_step(
     node = node_rows[0]
     if node.get("type") not in REPLAYABLE_NODE_TYPES:
         raise HTTPException(status_code=409, detail="This type of step cannot be replayed on its own.")
-    if node.get("type") in PROVIDER_OPERATIONS:
-        if not restricted_egress_ready():
-            raise HTTPException(status_code=503, detail="This step is not available for replay right now.")
+    if node.get("type") in PROVIDER_OPERATIONS and not restricted_egress_ready():
+        raise HTTPException(status_code=503, detail="This step is not available for replay right now.")
+    if node.get("type") in AI_NODE_TYPES and not ai_node_execution_ready():
+        raise HTTPException(status_code=503, detail="This AI step is not available for replay right now.")
+    if node.get("type") in HTTP_NODE_TYPES and not http_node_execution_ready():
+        raise HTTPException(status_code=503, detail="This HTTP step is not available for replay right now.")
+    if node.get("type") in PROVIDER_OPERATIONS or node.get("type") in AI_NODE_TYPES or node.get("type") in HTTP_NODE_TYPES:
         try:
-            validate_provider_config(node["type"], node.get("config", {}))
+            if node["type"] in AI_NODE_TYPES:
+                validate_ai_model_config(node.get("config", {}))
+            elif node["type"] in HTTP_NODE_TYPES:
+                validate_http_request_config(node.get("config", {}), get_settings().http_request_allowed_hosts)
+            else:
+                validate_provider_config(node["type"], node.get("config", {}))
         except ValueError as error:
             raise HTTPException(status_code=409, detail="This step is not available for replay right now.") from error
     try:

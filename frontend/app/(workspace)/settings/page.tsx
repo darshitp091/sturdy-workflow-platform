@@ -42,8 +42,9 @@ type TeamData = {
 type APIKeyRecord = { id: string; name: string; key_prefix: string; key_suffix: string | null; created_at: string; last_used_at: string | null };
 type CreatedAPIKey = APIKeyRecord & { key: string };
 type NotificationPreferences = { workflow_failure_emails: boolean; support_update_emails: boolean; updated_at: string | null };
-type SettingsSection = "account" | "organization" | "team" | "billing" | "api-keys" | "notifications" | "security";
-const settingsSections: SettingsSection[] = ["account", "organization", "team", "billing", "api-keys", "notifications", "security"];
+type AIProviderCredentialStatus = { provider: string; display_name: string; configured: boolean; created_at: string | null; updated_at: string | null };
+type SettingsSection = "account" | "organization" | "team" | "billing" | "api-keys" | "ai-providers" | "notifications" | "security";
+const settingsSections: SettingsSection[] = ["account", "organization", "team", "billing", "api-keys", "ai-providers", "notifications", "security"];
 
 const paddleClientToken = process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN ?? "";
 const paddleEnvironment = process.env.NEXT_PUBLIC_PADDLE_ENVIRONMENT === "live" ? "live" : "sandbox";
@@ -87,6 +88,11 @@ export default function SettingsPage() {
   const [apiKeyName, setApiKeyName] = useState("");
   const [creatingApiKey, setCreatingApiKey] = useState(false);
   const [createdApiKey, setCreatedApiKey] = useState<CreatedAPIKey | null>(null);
+  const [aiProviderCredentials, setAIProviderCredentials] = useState<AIProviderCredentialStatus[]>([]);
+  const [aiProviderCredentialsUnavailable, setAIProviderCredentialsUnavailable] = useState(false);
+  const [aiProviderCredentialsLoading, setAIProviderCredentialsLoading] = useState(false);
+  const [aiProviderKeyDrafts, setAIProviderKeyDrafts] = useState<Record<string, string>>({});
+  const [savingAIProvider, setSavingAIProvider] = useState("");
   const [settingsNotice, setSettingsNotice] = useState("");
   const [settingsActionError, setSettingsActionError] = useState("");
   const [activeSection, setActiveSection] = useState<SettingsSection>("account");
@@ -109,7 +115,7 @@ export default function SettingsPage() {
     void initializePaddle({ token: paddleClientToken, environment: paddleJsEnvironment }).then((instance) => {
       if (active && instance) setPaddle(instance);
     }).catch(() => {
-      if (active) setCheckoutError(`Paddle ${paddleEnvironment} checkout could not be initialized.`);
+      if (active) setCheckoutError(`${paddleEnvironment === "live" ? "Live" : "Preview"} checkout could not be initialized.`);
     });
     return () => { active = false; };
   }, []);
@@ -131,10 +137,11 @@ export default function SettingsPage() {
         }
         const selectedOrganization = organizations[0];
         if (selectedOrganization) {
-          const [teamResult, preferenceResult, apiKeyResult] = await Promise.allSettled([
+          const [teamResult, preferenceResult, apiKeyResult, aiProviderResult] = await Promise.allSettled([
             apiRequest<TeamData>(`/organizations/${encodeURIComponent(selectedOrganization.id)}/members`, accessToken),
             apiRequest<NotificationPreferences>(`/organizations/${encodeURIComponent(selectedOrganization.id)}/notification-preferences`, accessToken),
             apiRequest<APIKeyRecord[]>(`/organizations/${encodeURIComponent(selectedOrganization.id)}/api-keys`, accessToken),
+            apiRequest<{ providers: AIProviderCredentialStatus[] }>(`/organizations/${encodeURIComponent(selectedOrganization.id)}/ai-provider-credentials`, accessToken),
           ]);
           if (!active) return;
           if (teamResult.status === "fulfilled") {
@@ -149,6 +156,12 @@ export default function SettingsPage() {
             setApiKeysUnavailable(false);
           } else {
             setApiKeysUnavailable(true);
+          }
+          if (aiProviderResult.status === "fulfilled") {
+            setAIProviderCredentials(aiProviderResult.value.providers);
+            setAIProviderCredentialsUnavailable(false);
+          } else {
+            setAIProviderCredentialsUnavailable(true);
           }
         }
         return apiRequest<BillingStatus>(`/billing/status?workspace_id=${encodeURIComponent(selectedWorkspace.id)}`, accessToken)
@@ -303,6 +316,62 @@ export default function SettingsPage() {
     }
   }
 
+  async function refreshAIProviderCredentials() {
+    if (!accessToken || !organization) return;
+    setAIProviderCredentialsLoading(true);
+    setSettingsActionError("");
+    try {
+      const result = await apiRequest<{ providers: AIProviderCredentialStatus[] }>(
+        `/organizations/${encodeURIComponent(organization.id)}/ai-provider-credentials`,
+        accessToken,
+      );
+      setAIProviderCredentials(result.providers);
+      setAIProviderCredentialsUnavailable(false);
+    } catch (requestError) {
+      setAIProviderCredentialsUnavailable(true);
+      setSettingsActionError(requestError instanceof Error ? requestError.message : "Could not load AI provider settings.");
+    } finally {
+      setAIProviderCredentialsLoading(false);
+    }
+  }
+
+  async function saveAIProviderKey(provider: string) {
+    const apiKey = aiProviderKeyDrafts[provider]?.trim();
+    if (!accessToken || !organization || !apiKey || savingAIProvider) return;
+    setSavingAIProvider(provider);
+    setSettingsActionError("");
+    setSettingsNotice("");
+    try {
+      await apiRequest(`/organizations/${encodeURIComponent(organization.id)}/ai-provider-credentials/${encodeURIComponent(provider)}`, accessToken, {
+        method: "PUT",
+        body: JSON.stringify({ api_key: apiKey }),
+      });
+      setAIProviderKeyDrafts((current) => ({ ...current, [provider]: "" }));
+      setSettingsNotice("Provider key saved securely. The key value is not displayed again.");
+      await refreshAIProviderCredentials();
+    } catch (requestError) {
+      setSettingsActionError(requestError instanceof Error ? requestError.message : "Could not save this provider key.");
+    } finally {
+      setSavingAIProvider("");
+    }
+  }
+
+  async function removeAIProviderKey(provider: string) {
+    if (!accessToken || !organization || savingAIProvider) return;
+    setSavingAIProvider(provider);
+    setSettingsActionError("");
+    setSettingsNotice("");
+    try {
+      await apiRequest(`/organizations/${encodeURIComponent(organization.id)}/ai-provider-credentials/${encodeURIComponent(provider)}`, accessToken, { method: "DELETE" });
+      setSettingsNotice("Provider key removed.");
+      await refreshAIProviderCredentials();
+    } catch (requestError) {
+      setSettingsActionError(requestError instanceof Error ? requestError.message : "Could not remove this provider key.");
+    } finally {
+      setSavingAIProvider("");
+    }
+  }
+
   async function refreshBillingStatus() {
     if (!accessToken || !workspace) return;
     setBillingLoading(true);
@@ -355,7 +424,7 @@ export default function SettingsPage() {
         subscription: current.subscription ? { ...current.subscription, plan: result.plan } : null,
       } : current);
       setTrialPlanPreview(null);
-      setCheckoutNotice(`Your trial plan is now ${result.plan}. Paddle will use the displayed recurring price when the trial ends; no charge was made for this change.`);
+      setCheckoutNotice(`Your trial plan is now ${result.plan}. The displayed recurring price will apply when the trial ends; no charge was made for this change.`);
       await refreshBillingStatus();
     } catch (requestError) {
       setCheckoutError(requestError instanceof Error ? requestError.message : "Could not update the trial plan.");
@@ -376,27 +445,27 @@ export default function SettingsPage() {
       });
       setCancellationConfirmation(false);
       if (result.already_canceled) {
-        setCheckoutNotice("This Paddle subscription is already canceled and will not renew.");
+        setCheckoutNotice("This subscription is already canceled and will not renew.");
       } else if (result.status === "canceled" && billingStatus?.subscription?.status === "trialing") {
-        setCheckoutNotice("Your Paddle trial was canceled. It will not convert to a paid subscription.");
+        setCheckoutNotice("Your trial was canceled. It will not convert to a paid subscription.");
       } else if (result.status === "canceled") {
-        setCheckoutNotice("Paddle canceled the subscription immediately. It will not renew.");
+        setCheckoutNotice("The subscription was canceled immediately and will not renew.");
       } else {
         const effectiveDate = result.effective_at ? new Date(result.effective_at).toLocaleDateString() : "the end of the current billing period";
         const refundNotice = result.refund_status === "pending_approval" || result.refund_status === "requested"
-          ? " A full refund request was sent to Paddle and is pending review."
+          ? " A full refund request was submitted to the payment provider and is pending review."
           : result.refund_status === "approved"
-            ? " Paddle approved a refund; paid access is paused."
+            ? " The payment provider approved a refund; paid access is paused."
             : result.refund_status === "rejected"
-              ? " Paddle rejected the refund request; access continues through the paid period."
+              ? " The payment provider rejected the refund request; access continues through the paid period."
               : result.refund_status === "submission_unknown"
-                ? " The refund request status is being reconciled with Paddle; contact support if it does not update."
+                ? " The refund request status is being checked with the payment provider; contact support if it does not update."
                 : "";
         setCheckoutNotice(`Cancellation is scheduled for ${effectiveDate}.${refundNotice}`);
       }
       await refreshBillingStatus();
     } catch (requestError) {
-      setCheckoutError(requestError instanceof Error ? requestError.message : "Could not cancel the Paddle subscription.");
+      setCheckoutError(requestError instanceof Error ? requestError.message : "Could not cancel the subscription.");
     } finally {
       setCancellingSubscription(false);
     }
@@ -405,11 +474,11 @@ export default function SettingsPage() {
   async function startPaddleCheckout(plan: "standard" | "pro") {
     if (!accessToken || !workspace || !paddle || !billingStatus?.checkout_available) return;
     if (billingStatus.checkout_environment !== paddleEnvironment) {
-      setCheckoutError("The frontend and backend Paddle environments do not match.");
+      setCheckoutError("The frontend and backend checkout modes do not match.");
       return;
     }
     const isLiveCheckout = billingStatus.checkout_environment === "live";
-    if (isLiveCheckout && !window.confirm("This opens Paddle live checkout. If you complete payment, your real payment method may be charged. Continue?")) return;
+    if (isLiveCheckout && !window.confirm("This opens live checkout. If you complete payment, your real payment method may be charged. Continue?")) return;
     setCheckoutPlan(plan);
     setCheckoutError("");
     setCheckoutNotice("");
@@ -420,10 +489,10 @@ export default function SettingsPage() {
       });
       paddle.Checkout.open({ transactionId: transaction.transaction_id });
       setCheckoutNotice(isLiveCheckout
-        ? "Paddle live checkout opened. Review the price, currency, and renewal terms before confirming payment."
-        : "Paddle sandbox checkout opened. No live payment will be collected.");
+        ? "Live checkout opened. Review the price, currency, and renewal terms before confirming payment."
+        : "Preview checkout opened. No live payment will be collected.");
     } catch (requestError) {
-      setCheckoutError(requestError instanceof Error ? requestError.message : `Could not open Paddle ${billingStatus.checkout_environment} checkout.`);
+      setCheckoutError(requestError instanceof Error ? requestError.message : `Could not open ${billingStatus.checkout_environment} checkout.`);
     } finally {
       setCheckoutPlan("");
     }
@@ -471,7 +540,7 @@ export default function SettingsPage() {
     {settingsActionError && <div className="inline-alert" role="alert">{settingsActionError}</div>}
     <div className="settings-experience">
       <nav className="settings-subnav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
-        {([ ["account", "Account", "◉"], ["organization", "Organization", "◇"], ["team", "Team", "♧"], ["billing", "Billing", "$"], ["api-keys", "API Keys", "⌘"], ["notifications", "Notifications", "♧"], ["security", "Security", "◆"] ] as const).map(([section, label, icon]) => <button key={section} id={`settings-tab-${section}`} type="button" role="tab" aria-controls={`settings-panel-${section}`} aria-selected={activeSection === section} tabIndex={activeSection === section ? 0 : -1} className={activeSection === section ? "is-active" : ""} onKeyDown={(event) => moveSettingsTab(event, section)} onClick={() => openSettingsSection(section)}><span aria-hidden="true">{icon}</span>{label}</button>)}
+        {([ ["account", "Account", "◉"], ["organization", "Organization", "◇"], ["team", "Team", "♧"], ["billing", "Billing", "$"], ["api-keys", "API Keys", "⌘"], ["ai-providers", "AI providers", "✳"], ["notifications", "Notifications", "♧"], ["security", "Security", "◆"] ] as const).map(([section, label, icon]) => <button key={section} id={`settings-tab-${section}`} type="button" role="tab" aria-controls={`settings-panel-${section}`} aria-selected={activeSection === section} tabIndex={activeSection === section ? 0 : -1} className={activeSection === section ? "is-active" : ""} onKeyDown={(event) => moveSettingsTab(event, section)} onClick={() => openSettingsSection(section)}><span aria-hidden="true">{icon}</span>{label}</button>)}
       </nav>
       <section className="settings-grid settings-grid-expanded settings-content">
       <article id="settings-panel-account" role="tabpanel" aria-labelledby="settings-tab-account" tabIndex={0} className="settings-panel" hidden={activeSection !== "account"}>
@@ -516,9 +585,18 @@ export default function SettingsPage() {
         {team?.role === "owner" ? <form className="settings-inline-form" onSubmit={createApiKey}><label>Key name<input value={apiKeyName} onChange={(event) => setApiKeyName(event.target.value)} maxLength={120} placeholder="For example, reporting tool" required /></label><div className="settings-inline-actions"><button className="button button-secondary button-compact" type="submit" disabled={creatingApiKey || !apiKeyName.trim() || apiKeys.length >= 10}>{creatingApiKey ? "Creating…" : "Generate new key"}</button><small>Up to 10 keys. Keys can only read workflow and execution metadata.</small></div></form> : <p className="settings-inline-message">Only the organization owner can create or revoke API keys.</p>}
         {createdApiKey && <div className="settings-secret-output"><strong>Copy this key now</strong><code>{createdApiKey.key}</code><div className="settings-inline-actions"><button className="button button-secondary button-compact" type="button" onClick={() => void navigator.clipboard.writeText(createdApiKey.key).then(() => setSettingsNotice("API key copied."), () => setSettingsActionError("Clipboard access was blocked. Select and copy the key above."))}>Copy key</button><button className="settings-text-button" type="button" onClick={() => setCreatedApiKey(null)}>Hide key</button></div></div>}
       </article>
+      <article id="settings-panel-ai-providers" role="tabpanel" aria-labelledby="settings-tab-ai-providers" tabIndex={0} className="settings-panel settings-panel-full" hidden={activeSection !== "ai-providers"}>
+        <div className="settings-panel-header"><div><h2>AI provider keys</h2><p>Connect your own provider account for AI nodes. Keys are encrypted by Sturdy and never stored in workflow definitions or shown again.</p></div><button className="button button-secondary button-compact" type="button" onClick={() => void refreshAIProviderCredentials()} disabled={aiProviderCredentialsLoading}>{aiProviderCredentialsLoading ? "Refreshing…" : "Refresh"}</button></div>
+        {team && !["owner", "admin"].includes(team.role) ? <p className="settings-inline-message">Only an organization owner or admin can add or remove provider keys.</p> : null}
+        {aiProviderCredentialsUnavailable && <p className="settings-inline-message">AI provider key management isn’t available for this account right now.</p>}
+        {!aiProviderCredentialsUnavailable && aiProviderCredentials.map((provider) => <form className="settings-inline-form" key={provider.provider} onSubmit={(event) => { event.preventDefault(); void saveAIProviderKey(provider.provider); }}>
+          <label>{provider.display_name} API key<input type="password" autoComplete="new-password" value={aiProviderKeyDrafts[provider.provider] ?? ""} onChange={(event) => setAIProviderKeyDrafts((current) => ({ ...current, [provider.provider]: event.target.value }))} placeholder={provider.configured ? "Enter a replacement key" : "Paste your provider key"} maxLength={4096} disabled={!team || !["owner", "admin"].includes(team.role)} /></label>
+          <div className="settings-inline-actions"><button className="button button-secondary button-compact" type="submit" disabled={!team || !["owner", "admin"].includes(team.role) || savingAIProvider === provider.provider || !aiProviderKeyDrafts[provider.provider]?.trim()}>{savingAIProvider === provider.provider ? "Saving…" : provider.configured ? "Replace key" : "Save key"}</button>{provider.configured && <button className="settings-text-button" type="button" onClick={() => void removeAIProviderKey(provider.provider)} disabled={!team || !["owner", "admin"].includes(team.role) || savingAIProvider === provider.provider}>Remove key</button>}<small>{provider.configured ? "Key configured; value hidden" : "No key configured"}</small></div>
+        </form>)}
+      </article>
       <article id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" tabIndex={0} className="settings-panel settings-panel-full" hidden={activeSection !== "security"}><h2>Security and compliance</h2><p>Your organization’s workspace data is separated from other organizations. Sturdy has not completed SOC 2 or GDPR certification.</p></article>
       <article id="settings-panel-billing" role="tabpanel" aria-labelledby="settings-tab-billing" tabIndex={0} className="settings-panel billing-settings-panel" hidden={activeSection !== "billing"}>
-        <div className="billing-panel-heading"><div><h2>Billing</h2><p>{billingStatus?.checkout_environment === "live" ? "Paddle live checkout is configured. Completing payment can charge a real payment method." : "Paddle sandbox preview. No live payment will be collected."}</p></div><button className="button button-secondary button-compact" type="button" onClick={() => void refreshBillingStatus()} disabled={billingLoading || !workspace}>{billingLoading ? "Refreshing…" : "Refresh"}</button></div>
+        <div className="billing-panel-heading"><div><h2>Billing</h2><p>{billingStatus?.checkout_environment === "live" ? "Live checkout is configured. Completing payment can charge a real payment method." : "Preview checkout. No live payment will be collected."}</p></div><button className="button button-secondary button-compact" type="button" onClick={() => void refreshBillingStatus()} disabled={billingLoading || !workspace}>{billingLoading ? "Refreshing…" : "Refresh"}</button></div>
         {billingError && <p className="billing-inline-error" role="alert">{billingError}</p>}
         {billingLoading && <p className="billing-muted">Loading plan and usage…</p>}
         {!billingLoading && billingStatus && <>
@@ -529,42 +607,42 @@ export default function SettingsPage() {
             <div className="settings-value"><span>Monthly execution cap</span><strong>{billingStatus.usage_limit_pending ? "Pending approval" : billingStatus.usage.execution_limit?.toLocaleString()}</strong></div>
           </div>
           {billingStatus.subscription && <p className="billing-muted">Subscription status: <strong>{billingStatus.subscription.status}</strong>{billingStatus.subscription.current_period_end ? ` · Renews or ends ${new Date(billingStatus.subscription.current_period_end).toLocaleDateString()}` : ""}{scheduledCancelDate ? ` · Cancellation scheduled ${scheduledCancelDate}` : ""}</p>}
-          {billingStatus.latest_refund_status === "pending_approval" || billingStatus.latest_refund_status === "requested" ? <p className="billing-pending-note">Paddle is reviewing your refund request. Access is paused only if Paddle approves; if rejected, cancellation still stops the next renewal.</p> : null}
-          {billingStatus.latest_refund_status === "approved" && <p className="billing-inline-error">Paddle approved a refund for this subscription. Workspace execution access is paused.</p>}
-          {billingStatus.latest_refund_status === "rejected" && <p className="billing-pending-note">Paddle rejected the refund request. Your cancellation still stops the next renewal; access remains through the paid period.</p>}
+          {billingStatus.latest_refund_status === "pending_approval" || billingStatus.latest_refund_status === "requested" ? <p className="billing-pending-note">Your payment provider is reviewing the refund request. Access is paused only if approved; if rejected, cancellation still stops the next renewal.</p> : null}
+          {billingStatus.latest_refund_status === "approved" && <p className="billing-inline-error">The payment provider approved a refund for this subscription. Workspace execution access is paused.</p>}
+          {billingStatus.latest_refund_status === "rejected" && <p className="billing-pending-note">The payment provider rejected the refund request. Your cancellation still stops the next renewal; access remains through the paid period.</p>}
           {billingStatus.latest_refund_status === "submission_unknown" && <p className="billing-inline-error">The refund request status could not be confirmed yet. Contact support if it does not update.</p>}
           {billingStatus.usage_limit_pending && !billingStatus.live_checkout_enabled && <p className="billing-pending-note">Usage limits will be approved before live subscriptions open.</p>}
           {billingStatus.live_checkout_enabled && <p className="billing-muted">Monthly execution caps: Standard {billingStatus.available_execution_limits.standard?.toLocaleString()} · Pro {billingStatus.available_execution_limits.pro?.toLocaleString()}</p>}
-          {!billingStatus.checkout_available && <p className="billing-muted">Paddle {billingStatus.checkout_environment} checkout isn’t available yet. You can still review the plan preview.</p>}
-          {billingStatus.checkout_available && billingStatus.checkout_environment !== paddleEnvironment && <p className="billing-inline-error">Frontend and backend Paddle environments do not match; checkout is blocked.</p>}
-          {billingStatus.checkout_available && billingStatus.checkout_environment === paddleEnvironment && !paddle && <p className="billing-muted">The Paddle public client token for this environment isn’t configured or could not be initialized.</p>}
+          {!billingStatus.checkout_available && <p className="billing-muted">{billingStatus.checkout_environment === "live" ? "Live" : "Preview"} checkout isn’t available yet. You can still review the plan details.</p>}
+          {billingStatus.checkout_available && billingStatus.checkout_environment !== paddleEnvironment && <p className="billing-inline-error">The frontend and backend checkout modes do not match; checkout is blocked.</p>}
+          {billingStatus.checkout_available && billingStatus.checkout_environment === paddleEnvironment && !paddle && <p className="billing-muted">Checkout client configuration for this mode isn’t available.</p>}
         </>}
         {checkoutError && <p className="billing-inline-error" role="alert">{checkoutError}</p>}
         {checkoutNotice && <p className="billing-inline-success" role="status">{checkoutNotice}</p>}
         {billingStatus?.can_manage && currentSubscription?.status === "trialing" && <div className="billing-action-card">
           <strong>Change your trial plan</strong>
-          <p>Preview the recurring price first. A confirmed change updates this Paddle trial and does not charge now or ask you to enter payment details again.</p>
+          <p>Preview the recurring price first. A confirmed change updates this trial and does not charge now or ask you to enter payment details again.</p>
           <div className="billing-checkout-actions">
             {(["standard", "pro"] as const).filter((plan) => plan !== currentSubscription.plan).map((plan) => <button key={plan} className="button button-secondary button-compact" type="button" onClick={() => void previewTrialPlanChange(plan)} disabled={trialPlanLoading}>{trialPlanLoading ? "Loading price…" : `Preview ${plan === "standard" ? "Standard" : "Pro"}`}</button>)}
           </div>
           {trialPlanPreview && <div className="billing-plan-confirmation" role="status">
-            <p>After the trial, Paddle will charge <strong>{formatBillingAmount(trialPlanPreview.amount, trialPlanPreview.currency_code)}</strong> per billing period for {trialPlanPreview.plan === "standard" ? "Standard" : "Pro"}, plus any applicable taxes. No charge is due now.</p>
+            <p>After the trial, your payment method will be charged <strong>{formatBillingAmount(trialPlanPreview.amount, trialPlanPreview.currency_code)}</strong> per billing period for {trialPlanPreview.plan === "standard" ? "Standard" : "Pro"}, plus any applicable taxes. No charge is due now.</p>
             <div className="settings-inline-actions"><button className="button button-primary button-compact" type="button" onClick={() => void confirmTrialPlanChange()} disabled={trialPlanLoading}>{trialPlanLoading ? "Updating…" : "Confirm trial plan change"}</button><button className="settings-text-button" type="button" onClick={() => setTrialPlanPreview(null)} disabled={trialPlanLoading}>Keep current plan</button></div>
           </div>}
         </div>}
         {billingStatus?.can_manage && currentSubscription && ["active", "trialing", "past_due", "paused"].includes(currentSubscription.status) && !scheduledCancelDate && <div className="billing-action-card">
           <strong>{currentSubscription.status === "trialing" ? "Cancel your trial" : "Cancel your subscription"}</strong>
-          <p>{currentSubscription.status === "trialing" ? "Canceling now prevents the trial from converting to a paid subscription." : "Cancellation stops the next renewal; access normally continues through the paid period. If you cancel within 48 hours of a successful charge, Sturdy automatically asks Paddle for a full refund. Paddle may approve or reject it."}</p>
-          {!cancellationConfirmation ? <button className="button button-secondary button-compact" type="button" onClick={() => setCancellationConfirmation(true)}>Review cancellation</button> : <div className="billing-plan-confirmation" role="group" aria-label="Confirm subscription cancellation"><p>{currentSubscription.status === "trialing" ? "Confirm to cancel this Paddle trial immediately; it will not convert to a paid subscription." : "Confirm to stop the next renewal. Any eligible refund request will be sent to Paddle for review."}</p><div className="settings-inline-actions"><button className="button button-secondary button-compact" type="button" onClick={() => setCancellationConfirmation(false)} disabled={cancellingSubscription}>Keep plan</button><button className="button button-primary button-compact" type="button" onClick={() => void cancelSubscription()} disabled={cancellingSubscription}>{cancellingSubscription ? "Requesting cancellation…" : "Confirm cancellation"}</button></div></div>}
+          <p>{currentSubscription.status === "trialing" ? "Canceling now prevents the trial from converting to a paid subscription." : "Cancellation stops the next renewal; access normally continues through the paid period. If you cancel within 48 hours of a successful charge, Sturdy automatically submits a full refund request. The payment provider may approve or reject it."}</p>
+          {!cancellationConfirmation ? <button className="button button-secondary button-compact" type="button" onClick={() => setCancellationConfirmation(true)}>Review cancellation</button> : <div className="billing-plan-confirmation" role="group" aria-label="Confirm subscription cancellation"><p>{currentSubscription.status === "trialing" ? "Confirm to cancel this trial immediately; it will not convert to a paid subscription." : "Confirm to stop the next renewal. Any eligible refund request will be sent to the payment provider for review."}</p><div className="settings-inline-actions"><button className="button button-secondary button-compact" type="button" onClick={() => setCancellationConfirmation(false)} disabled={cancellingSubscription}>Keep plan</button><button className="button button-primary button-compact" type="button" onClick={() => void cancelSubscription()} disabled={cancellingSubscription}>{cancellingSubscription ? "Requesting cancellation…" : "Confirm cancellation"}</button></div></div>}
         </div>}
         {billingStatus && currentSubscription?.status === "canceled" && billingStatus.trial_used && <p className="billing-muted">This workspace has already used its free trial. You can rejoin on Standard or Pro without another trial.</p>}
         {billingStatus?.can_manage && (!currentSubscription || currentSubscription.status === "canceled") && <div className="billing-checkout-actions">
-          <button className="button button-secondary button-compact" type="button" onClick={() => void startPaddleCheckout("standard")} disabled={!checkoutReady || Boolean(checkoutPlan)}>{checkoutPlan === "standard" ? "Opening checkout…" : `Standard · ${paddleEnvironment}`}</button>
-          <button className="button button-primary button-compact" type="button" onClick={() => void startPaddleCheckout("pro")} disabled={!checkoutReady || Boolean(checkoutPlan)}>{checkoutPlan === "pro" ? "Opening checkout…" : `Pro · ${paddleEnvironment}`}</button>
+          <button className="button button-secondary button-compact" type="button" onClick={() => void startPaddleCheckout("standard")} disabled={!checkoutReady || Boolean(checkoutPlan)}>{checkoutPlan === "standard" ? "Opening checkout…" : "Standard"}</button>
+          <button className="button button-primary button-compact" type="button" onClick={() => void startPaddleCheckout("pro")} disabled={!checkoutReady || Boolean(checkoutPlan)}>{checkoutPlan === "pro" ? "Opening checkout…" : "Pro"}</button>
           <Link className="billing-pricing-link" href="/pricing">View plan details</Link>
         </div>}
-        {billingStatus && !billingStatus.can_manage && <p className="billing-muted">Only your workspace owner or admin can start, change, or cancel the Paddle subscription.</p>}
-        {billingStatus?.checkout_environment === "live" && billingStatus.live_checkout_enabled && <p className="billing-live-gate">Live checkout is enabled. Completing it can create a real subscription and charge; review Paddle’s final amount and terms carefully.</p>}
+        {billingStatus && !billingStatus.can_manage && <p className="billing-muted">Only your workspace owner or admin can start, change, or cancel the subscription.</p>}
+        {billingStatus?.checkout_environment === "live" && billingStatus.live_checkout_enabled && <p className="billing-live-gate">Live checkout is enabled. Completing it can create a real subscription and charge; review the final amount and terms carefully.</p>}
       </article>
       </section>
     </div>

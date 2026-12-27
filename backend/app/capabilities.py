@@ -1,7 +1,7 @@
 from collections import defaultdict, deque
 from typing import Any, Iterable
 
-from worker.runner import NODE_CONTRACTS, NODE_HANDLERS, validate_node_config
+from worker.runner import AI_NODE_TYPES, HTTP_NODE_TYPES, NODE_CONTRACTS, NODE_HANDLERS, validate_node_config
 
 
 def _port_metadata(ports: Iterable[Any]) -> dict[str, dict[str, Any]]:
@@ -169,6 +169,8 @@ def build_node_capabilities(
     connected_providers: set[str],
     *,
     catalog_available: bool,
+    ai_nodes_ready: bool = False,
+    http_nodes_ready: bool = False,
 ) -> dict[str, Any]:
     providers_by_slug = {
         provider.get("provider"): provider
@@ -193,7 +195,15 @@ def build_node_capabilities(
         }
         connectable = bool(app and app.get("connectable") is True and node_type in registered_types)
         ai_eligible = bool(connectable and (app or {}).get("workflow_ready") is True and node_type in runnable_types)
-        if provider_slug is None:
+        if node_type in AI_NODE_TYPES:
+            connectable = False
+            ai_eligible = ai_nodes_ready
+            availability = "live" if ai_nodes_ready else "coming_soon"
+        elif node_type in HTTP_NODE_TYPES:
+            connectable = False
+            ai_eligible = http_nodes_ready
+            availability = "live" if http_nodes_ready else "coming_soon"
+        elif provider_slug is None:
             connectable = False
             ai_eligible = True
             availability = "live"

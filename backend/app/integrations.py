@@ -6,11 +6,12 @@ from uuid import UUID
 import httpx
 from fastapi import HTTPException
 
+from app.ai_credentials import credential_encryption_ready
 from app.auth import AuthContext
 from app.capabilities import build_node_capabilities
 from app.config import get_settings
 from app.supabase_client import supabase_request
-from worker.runner import PROVIDER_OPERATIONS
+from worker.runner import PROVIDER_OPERATIONS, validate_http_request_config
 
 WORKFLOW_OPERATIONS: dict[str, list[dict[str, str]]] = {}
 for _node_type, _operation in PROVIDER_OPERATIONS.items():
@@ -25,6 +26,35 @@ def restricted_egress_ready(settings: Any | None = None) -> bool:
         and settings.nango_api_key
         and settings.execution_docker_network == "sturdy-jobs"
     )
+
+
+def ai_node_execution_ready(settings: Any | None = None) -> bool:
+    settings = settings or get_settings()
+    return bool(
+        settings.execution_egress_enabled
+        and len(settings.egress_proxy_signing_key) >= 32
+        and settings.execution_docker_network == "sturdy-jobs"
+        and credential_encryption_ready(settings)
+    )
+
+
+def http_node_execution_ready(settings: Any | None = None) -> bool:
+    settings = settings or get_settings()
+    if not (
+        settings.execution_egress_enabled
+        and len(settings.egress_proxy_signing_key) >= 32
+        and settings.execution_docker_network == "sturdy-jobs"
+    ):
+        return False
+    allowed_hosts = getattr(settings, "http_request_allowed_hosts", [])
+    if not isinstance(allowed_hosts, list) or not allowed_hosts:
+        return False
+    for host in allowed_hosts:
+        try:
+            validate_http_request_config({"host": host, "method": "GET", "path": "/"}, [host])
+        except ValueError:
+            return False
+    return True
 
 
 async def nango_request(
@@ -243,7 +273,15 @@ async def list_workspace_node_capabilities(context: AuthContext, workspace_id: U
     except HTTPException:
         providers = []
         catalog_available = False
-    return build_node_capabilities(providers, connected_providers, catalog_available=catalog_available)
+    manifest = build_node_capabilities(
+        providers,
+        connected_providers,
+        catalog_available=catalog_available,
+        ai_nodes_ready=ai_node_execution_ready(),
+        http_nodes_ready=http_node_execution_ready(),
+    )
+    manifest["approved_http_hosts"] = list(get_settings().http_request_allowed_hosts) if http_node_execution_ready() else []
+    return manifest
 
 
 async def _require_configured_integration(provider: str, integration_id: str) -> dict[str, Any]:

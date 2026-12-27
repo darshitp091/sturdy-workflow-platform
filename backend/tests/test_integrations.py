@@ -74,11 +74,27 @@ def test_catalog_advertises_tested_operations_only_when_egress_is_configured(mon
     async def fake_nango_request(method: str, path: str, **kwargs: object) -> dict[str, object]:
         if path == "/providers":
             return {"data": [
+                {"name": "google-mail", "display_name": "Gmail", "categories": ["communication"]},
+                {"name": "google-calendar", "display_name": "Google Calendar", "categories": ["productivity"]},
                 {"name": "google-sheet", "display_name": "Google Sheets", "categories": ["productivity"]},
+                {"name": "notion", "display_name": "Notion", "categories": ["productivity"]},
+                {"name": "airtable", "display_name": "Airtable", "categories": ["productivity"]},
+                {"name": "telegram", "display_name": "Telegram", "categories": ["communication"]},
+                {"name": "discord", "display_name": "Discord", "categories": ["communication"]},
+                {"name": "stripe", "display_name": "Stripe", "categories": ["finance"]},
+                {"name": "supabase", "display_name": "Supabase", "categories": ["database"]},
                 {"name": "slack", "display_name": "Slack", "categories": ["communication"]},
             ]}
         return {"data": [
+            {"unique_key": "gmail-sturdy", "provider": "google-mail"},
+            {"unique_key": "google-calendar-sturdy", "provider": "google-calendar"},
             {"unique_key": "google-sheets-sturdy", "provider": "google-sheet"},
+            {"unique_key": "notion-sturdy", "provider": "notion"},
+            {"unique_key": "airtable-sturdy", "provider": "airtable"},
+            {"unique_key": "telegram-sturdy", "provider": "telegram"},
+            {"unique_key": "discord-sturdy", "provider": "discord"},
+            {"unique_key": "stripe-sturdy", "provider": "stripe"},
+            {"unique_key": "supabase-sturdy", "provider": "supabase"},
             {"unique_key": "slack-sturdy", "provider": "slack"},
         ]}
 
@@ -86,10 +102,45 @@ def test_catalog_advertises_tested_operations_only_when_egress_is_configured(mon
     catalog = asyncio.run(integrations.list_provider_catalog())
     providers = {provider["provider"]: provider for provider in catalog}
 
-    assert providers["google-sheet"]["workflow_ready"] is True
-    assert providers["google-sheet"]["runnable_operations"] == [{
-        "type": "action.google_sheets.append_row", "title": "Append row"
+    assert providers["google-mail"]["workflow_ready"] is True
+    assert providers["google-mail"]["runnable_operations"] == [{
+        "type": "action.gmail.send_email", "title": "Send email"
     }]
+    assert providers["google-calendar"]["workflow_ready"] is True
+    assert providers["google-calendar"]["runnable_operations"] == [{
+        "type": "action.google_calendar.create_event", "title": "Create event"
+    }]
+    assert providers["notion"]["workflow_ready"] is True
+    assert providers["notion"]["runnable_operations"] == [{
+        "type": "action.notion.create_page", "title": "Create page"
+    }]
+    assert providers["airtable"]["workflow_ready"] is True
+    assert providers["airtable"]["runnable_operations"] == [{
+        "type": "action.airtable.create_record", "title": "Create record"
+    }]
+    assert providers["telegram"]["workflow_ready"] is True
+    assert providers["telegram"]["runnable_operations"] == [{
+        "type": "action.telegram.send_message", "title": "Send message"
+    }]
+    assert providers["discord"]["workflow_ready"] is True
+    assert providers["discord"]["runnable_operations"] == [{
+        "type": "action.discord.send_message", "title": "Send channel message"
+    }]
+    assert providers["stripe"]["workflow_ready"] is True
+    assert providers["stripe"]["runnable_operations"] == [
+        {"type": "action.stripe.create_customer", "title": "Create customer"},
+        {"type": "action.stripe.create_payment_link", "title": "Create payment link"},
+    ]
+    assert providers["supabase"]["workflow_ready"] is True
+    assert providers["supabase"]["runnable_operations"] == [
+        {"type": "action.supabase.insert_row", "title": "Insert row"},
+        {"type": "action.supabase.read_rows", "title": "Read rows"},
+    ]
+    assert providers["google-sheet"]["workflow_ready"] is True
+    assert providers["google-sheet"]["runnable_operations"] == [
+        {"type": "action.google_sheets.append_row", "title": "Append row"},
+        {"type": "action.google_sheets.read_rows", "title": "Read rows"},
+    ]
     assert providers["slack"]["workflow_ready"] is True
     assert providers["slack"]["runnable_operations"] == [{
         "type": "action.slack.send_message", "title": "Send message"
