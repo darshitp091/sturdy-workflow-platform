@@ -1,0 +1,48 @@
+.page {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+}
+
+.card {
+  width: min(100%, 560px);
+  padding: clamp(24px, 5vw, 48px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: 0 28px 80px rgb(0 0 0 / 24%);
+}
+
+.brand {
+  margin-bottom: 42px;
+}
+
+.title {
+  margin: 0;
+  font-size: clamp(30px, 5vw, 42px);
+  font-weight: 560;
+  letter-spacing: -1.6px;
+  line-height: 1.15;
+}
+
+.message,
+.note {
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.message {
+  margin: 18px 0 24px;
+}
+
+.note {
+  margin: 28px 0 0;
+  font-size: 12px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}

@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:signup": "node --test scripts/test_signup_validation.mjs"
+    "test:signup": "node --test scripts/test_signup_validation.mjs",
+    "test:paddle-checkout": "node --test scripts/test_paddle_default_checkout.mjs"
   },
   "dependencies": {
     "@nangohq/frontend": "^0.72.8",
