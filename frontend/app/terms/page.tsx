@@ -1,13 +1,14 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 
 import { LegalPage } from "@/components/legal-page";
 import { LEGAL_OPERATOR_ADDRESS, LEGAL_OPERATOR_NAME, SUPPORT_EMAIL } from "@/lib/legal-info";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Terms of Service",
-  description: "Terms for using Sturdy’s workflow automation service.",
-};
+export const metadata = publicPageMetadata(
+  "Terms of Service",
+  "Terms for Sturdy accounts, workflow use, plans, seven-day trials, recurring billing, cancellation, refunds, and customer rights.",
+  "/terms",
+);
 
 export default function TermsPage() {
   return (

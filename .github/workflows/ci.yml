@@ -54,6 +54,9 @@ jobs:
       - name: Test brand assets and Auth templates
         run: npm run test:brand
         working-directory: frontend
+      - name: Test SEO routes and metadata
+        run: npm run test:seo
+        working-directory: frontend
       - name: Build
         run: npm run build
         working-directory: frontend

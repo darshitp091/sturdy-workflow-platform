@@ -1,9 +1,13 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = { title: "Security" };
+export const metadata = publicPageMetadata(
+  "Security and product safeguards",
+  "Read about Sturdy’s tenant isolation, credential handling, workflow execution boundaries, audit history, and current security limitations.",
+  "/security",
+);
 
 const controls = [
   { title: "Tenant-scoped records", detail: "Every organization-owned row carries an organization identifier and is protected by Supabase Row-Level Security.", icon: "lock" },

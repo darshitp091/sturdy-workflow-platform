@@ -1,12 +1,12 @@
-import type { Metadata } from "next";
-
 import { LegalPage } from "@/components/legal-page";
 import { LEGAL_OPERATOR_ADDRESS, LEGAL_OPERATOR_NAME, POLICY_EFFECTIVE_DATE, SUPPORT_EMAIL } from "@/lib/legal-info";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Refund and Cancellation Policy",
-  description: "How Sturdy trial cancellation, subscription cancellation, and refund requests work.",
-};
+export const metadata = publicPageMetadata(
+  "Refund and Cancellation Policy",
+  "Learn how to cancel a Sturdy subscription, what happens to access, when a refund request may be submitted, and how to contact support.",
+  "/refunds",
+);
 
 export default function RefundsPage() {
   return (

@@ -1,0 +1,35 @@
+# Sturdy
+
+> Sturdy is a workflow automation platform for teams to design workflows, inspect execution history, and keep workflow changes traceable.
+
+## Product
+
+- Sturdy provides a visual workflow canvas, version history, execution history, and step-level replay.
+- The workflow builder can turn a plain-language request into a reviewable draft for supported operations. Drafts are not saved or executed automatically.
+- The integration catalog can include apps that are connection-only or in preview. Only actions marked runnable in the product should be described as currently executable.
+- See the [product overview](https://www.usesturdy.online/product) and [security page](https://www.usesturdy.online/security) for product details and current limitations.
+
+## AI features
+
+- The Sturdy-hosted workflow builder uses a provider configured by Sturdy and has plan-based monthly prompt allowances: 1,000 for Standard and 5,000 for Pro.
+- Workflow AI nodes use an organization-managed key for the selected provider. Supported providers are OpenAI, Anthropic, OpenRouter, Mistral, DeepSeek, and GLM (Zhipu AI); the provider may charge the organization directly.
+- AI output can be inaccurate and should be reviewed. See the [AI use and copyright notice](https://www.usesturdy.online/ai-usage).
+
+## Plans and trial
+
+- Standard is listed at $49 per month or $470.40 billed annually.
+- Pro is listed at $129 per month or $1,238.40 billed annually.
+- Annual billing is listed at 20% below twelve monthly payments. Checkout shows the applicable currency, taxes, and renewal terms.
+- Each organization may start one seven-day trial on either plan. A payment method is required; the selected plan renews at the checkout-disclosed price after the trial unless canceled before it ends.
+- See [pricing](https://www.usesturdy.online/pricing), [Terms of Service](https://www.usesturdy.online/terms), and the [Refund and Cancellation Policy](https://www.usesturdy.online/refunds) for the current terms.
+
+## Public pages
+
+- [Home](https://www.usesturdy.online/)
+- [Product](https://www.usesturdy.online/product)
+- [Pricing](https://www.usesturdy.online/pricing)
+- [Security](https://www.usesturdy.online/security)
+- [Terms of Service](https://www.usesturdy.online/terms)
+- [Privacy Policy](https://www.usesturdy.online/privacy)
+- [Refund and Cancellation Policy](https://www.usesturdy.online/refunds)
+- [AI use and copyright notice](https://www.usesturdy.online/ai-usage)

@@ -6,6 +6,7 @@ import { TrialSelection } from "@/components/trial-selection";
 export const metadata: Metadata = {
   title: "Choose your plan",
   description: "Choose Standard or Pro and review trial and billing terms.",
+  robots: { index: false, follow: false },
 };
 
 export default async function TrialPage({ searchParams }: { searchParams: Promise<{ plan?: string; billing_interval?: string }> }) {

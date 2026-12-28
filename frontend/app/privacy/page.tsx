@@ -1,13 +1,14 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 
 import { LegalPage } from "@/components/legal-page";
 import { LEGAL_OPERATOR_ADDRESS, LEGAL_OPERATOR_NAME, POLICY_EFFECTIVE_DATE, SUPPORT_EMAIL } from "@/lib/legal-info";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Privacy Policy",
-  description: "How Sturdy collects, uses, and shares personal data to operate its workflow automation service.",
-};
+export const metadata = publicPageMetadata(
+  "Privacy Policy",
+  "How Sturdy collects, uses, stores, and shares account, workflow, integration, billing, AI, and technical data, and how to contact us about privacy requests.",
+  "/privacy",
+);
 
 export default function PrivacyPage() {
   return (

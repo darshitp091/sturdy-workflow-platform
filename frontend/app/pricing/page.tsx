@@ -1,9 +1,12 @@
-import type { Metadata } from "next";
-
 import { PricingPlanCards } from "@/components/pricing-plan-cards";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = { title: "Pricing" };
+export const metadata = publicPageMetadata(
+  "Workflow automation pricing",
+  "Compare Sturdy Standard and Pro plans, monthly and annual prices, AI workflow-builder prompt allowances, team limits, and trial terms.",
+  "/pricing",
+);
 
 export default function PricingPage() {
   return (

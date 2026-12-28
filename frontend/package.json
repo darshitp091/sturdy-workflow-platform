@@ -10,7 +10,8 @@
     "test:signup": "node --test scripts/test_signup_validation.mjs",
     "test:pricing": "node --test scripts/test_pricing.mjs",
     "test:paddle-checkout": "node --test scripts/test_paddle_default_checkout.mjs",
-    "test:brand": "node --test scripts/test_brand_identity.mjs"
+    "test:brand": "node --test scripts/test_brand_identity.mjs",
+    "test:seo": "node --test scripts/test_seo.mjs"
   },
   "dependencies": {
     "@nangohq/frontend": "^0.72.8",

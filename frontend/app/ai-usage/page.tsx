@@ -1,12 +1,13 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import { publicPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "AI use, provider and copyright notice",
-  description: "How Sturdy-v1 uses a configured third-party AI provider, and what users should review.",
-};
+export const metadata = publicPageMetadata(
+  "AI use, provider and copyright notice",
+  "How Sturdy’s workflow builder and customer-configured AI nodes process prompts, workflow data, providers, and generated content.",
+  "/ai-usage",
+);
 
 const disclosures = [
   {

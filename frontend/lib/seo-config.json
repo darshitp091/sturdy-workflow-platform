@@ -1,0 +1,15 @@
+{
+  "origin": "https://www.usesturdy.online",
+  "name": "Sturdy",
+  "description": "Design workflow automations on a visual canvas, review every execution step, and keep changes traceable with version history.",
+  "indexablePaths": [
+    "/",
+    "/product",
+    "/pricing",
+    "/security",
+    "/terms",
+    "/privacy",
+    "/refunds",
+    "/ai-usage"
+  ]
+}

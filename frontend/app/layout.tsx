@@ -7,14 +7,38 @@ import "./workspace-refresh.css";
 import "./policy.css";
 import "./legal.css";
 
+import { SITE_DESCRIPTION, SITE_NAME, SITE_ORIGIN } from "@/lib/seo";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_ORIGIN),
   title: {
-    default: "Sturdy — Workflow automation made clear",
-    template: "%s · Sturdy",
+    default: "Sturdy | Workflow automation made clear",
+    template: "%s | Sturdy",
   },
-  description:
-    "Build workflows your team can follow, inspect every run, and keep changes traceable.",
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  robots: { index: true, follow: true },
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    locale: "en_US",
+  },
+  twitter: { card: "summary" },
 };
+
+const structuredData = JSON.stringify({
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_ORIGIN}/#website`,
+      url: SITE_ORIGIN,
+      name: SITE_NAME,
+      description: SITE_DESCRIPTION,
+      inLanguage: "en",
+    },
+  ],
+}).replace(/</g, "\\u003c");
 
 export default function RootLayout({
   children,
@@ -23,7 +47,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />
+        {children}
+      </body>
     </html>
   );
 }
