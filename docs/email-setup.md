@@ -49,7 +49,7 @@ Save, then send a test signup confirmation and password reset to an inbox you co
 
 ## 5. Configure the branded hosted templates
 
-The source templates are in `supabase/templates/` and are referenced by `supabase/config.toml` for local Supabase. They use Sturdy’s blue-and-meadow palette, a responsive table layout, inline styles, and text-based branding so the message remains readable if images are blocked. Hosted Supabase does **not** automatically read those files; open **Authentication → Email Templates** in the hosted dashboard and copy the matching HTML file into each template:
+The source templates are in `supabase/templates/` and are referenced by `supabase/config.toml` for local Supabase. They use Sturdy’s blue-and-meadow palette, a responsive table layout, inline styles, the same Sturdy flow mark as the website, and text branding that remains readable if images are blocked. Hosted Supabase does **not** automatically read those files; open **Authentication → Email Templates** in the production Sturdy dashboard and copy the matching HTML file into each template:
 
 - Confirm signup → `confirmation.html`
 - Reset password → `recovery.html`
@@ -58,7 +58,9 @@ The source templates are in `supabase/templates/` and are referenced by `supabas
 - Change email address → `email_change.html`
 - Reauthentication → `reauthentication.html`
 
-The repository also includes password-changed and email-changed security notification templates. Enable those only from the hosted Auth security-notification controls and review the wording/available variables before saving. Keep every Supabase placeholder intact when copying the HTML. After a template edit, save the corresponding hosted template; changing this repository alone does not change emails sent by the live project. Leave Resend click/open tracking disabled for Auth messages because link rewriting and link-prefetching scanners can consume one-time confirmation URLs. Test each enabled flow; confirmation, recovery, email change, invite, reauthentication, and magic link are distinct templates and should not all be assumed to have fired after one test.
+The repository also includes password-changed and email-changed security notification templates. Enable those only from the hosted Auth security-notification controls and review the wording/available variables before saving. Keep every Supabase placeholder intact when copying the HTML. The logo points to `https://www.usesturdy.online/sturdy-mark.svg`, so deploy the frontend asset before enabling these hosted templates. After a template edit, save the corresponding hosted template; changing this repository alone does not change emails sent by the live project. Leave Resend click/open tracking disabled for Auth messages because link rewriting and link-prefetching scanners can consume one-time confirmation URLs. Test each enabled flow; confirmation, recovery, email change, invite, reauthentication, and magic link are distinct templates and should not all be assumed to have fired after one test.
+
+Do not run `supabase config push` from this checkout to publish these templates: `supabase/config.toml` deliberately points Auth site and redirect URLs at localhost. Use the hosted Auth template editor or a narrowly scoped Management API update containing only reviewed `mailer_*` template and subject fields, after confirming the target is production Sturdy (`ipybmsowfyvdygksrafe`). Do not change unrelated Auth settings as part of a template update.
 
 ## 6. Configure Sturdy's support sender
 
@@ -74,7 +76,22 @@ PUBLIC_APP_URL=https://www.usesturdy.online
 
 Only `RESEND_API_KEY` is secret. The backend uses unique Resend idempotency keys for ticket notifications and staff replies; Resend retains these keys for 24 hours. Staff replies are written to the ticket first and only emailed when an owner/admin explicitly sends the reply. A failed delivery leaves the message in the ticket and is shown as a failed status. Replies sent from Sturdy go to the ticket creator; a customer who replies directly to the notification reaches the Namecheap inbox, but that inbound reply is not automatically imported into the Sturdy ticket.
 
-Before deploying, apply and verify the forward-only migration `202612130001_resend_support_email.sql` on a non-production database. Then test a real signup/recovery email, a customer support request (receipt plus inbox notification), and an admin reply. Confirm `support@usesturdy.online` can receive and reply using the Namecheap mail client. These steps require your account/DNS actions; no email is sent by the automated test suite.
+## 7. Improve inbox placement and resist spoofing
+
+Inbox placement cannot be guaranteed; recipient-provider reputation, message content, recipient engagement, bounces, and complaints also matter. Use the authenticated Resend CLI for a read-only audit of the existing sending domain before changing anything:
+
+```powershell
+resend domains list
+resend domains get <domain-id>
+```
+
+Confirm `send.usesturdy.online` is verified and that its current SPF/return-path and DKIM records match the exact values Resend reports. Add or change only records Resend generated for that sending subdomain. Preserve Namecheap's root MX records and existing root-domain email authentication; never create multiple SPF TXT records for one hostname or a second `_dmarc` record. Re-run domain verification only after the DNS owner has applied the records.
+
+Publish one DMARC TXT record for `_dmarc.usesturdy.online` and begin with a monitoring policy (`p=none`) plus an aggregate-report mailbox that is actually monitored. Review reports and verify every legitimate sender is aligned before considering `quarantine` or `reject`; do not jump to enforcement based on a template change alone. Keep the visible sender consistent (`Sturdy <notifications@send.usesturdy.online>`), use the real support reply address, send only expected transactional messages, and monitor bounce/complaint events in Resend. Auth mail must keep click/open tracking off and link only to Sturdy's verified site. These practices reduce spoofing and improve deliverability signals; they do not prevent every phishing message or guarantee inbox placement.
+
+Never send a real test to an address that the account owner does not control. Do not use the CLI to send bulk mail, create or revoke API keys, or change/delete a domain as part of this verification.
+
+Before enabling support-email features in an environment, confirm the forward-only migration `202612130001_resend_support_email.sql` is applied there. Then test signup/recovery only with an inbox you control, verify support receipt/inbox notifications and an admin reply in a controlled environment, and confirm `support@usesturdy.online` can receive and reply using the Namecheap mail client. No email is sent by the automated test suite.
 
 ## References
 
@@ -82,6 +99,9 @@ Before deploying, apply and verify the forward-only migration `202612130001_rese
 - [Resend: API key creation and permissions](https://resend.com/docs/create-an-api-key)
 - [Resend: domain setup](https://resend.com/docs/add-a-domain)
 - [Resend: idempotency keys](https://resend.com/docs/dashboard/emails/idempotency-keys)
+- [Resend CLI](https://resend.com/docs/cli)
+- [Resend: DMARC](https://resend.com/docs/dashboard/domains/dmarc)
 - [Supabase: custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp)
 - [Supabase: hosted email templates](https://supabase.com/docs/guides/auth/auth-email-templates)
+- [Supabase: update Auth configuration API](https://supabase.com/docs/reference/api/v1-update-auth-service-config)
 - [Namecheap: Private Email DNS records](https://www.namecheap.com/support/knowledgebase/article.aspx/1338/2176/how-to-set-up-namecheap-private-email-dns-records-for-domains-on-namecheap-basicpremium-nameservers)

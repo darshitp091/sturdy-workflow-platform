@@ -7,10 +7,10 @@ export function BrandMark({ className = "" }: { className?: string }) {
   return (
     <span className={`brand-symbol ${className}`.trim()} aria-hidden="true">
       <svg className="brand-glyph" viewBox="0 0 32 32" fill="none">
-        <path d="M7 9h5.5a4.5 4.5 0 0 1 4.5 4.5v5a4.5 4.5 0 0 0 4.5 4.5H25" />
-        <circle cx="7" cy="9" r="2.2" />
-        <circle cx="17" cy="13.5" r="2.2" />
-        <circle cx="25" cy="23" r="2.2" />
+        <path className="brand-path" d="M7 6h7a6 6 0 0 1 0 12h-1a5.5 5.5 0 0 0 0 11h9" />
+        <circle className="brand-node" cx="7" cy="6" r="2.2" />
+        <circle className="brand-node" cx="14" cy="18" r="2.2" />
+        <circle className="brand-node" cx="22" cy="29" r="2.2" />
       </svg>
     </span>
   );
@@ -20,7 +20,7 @@ export function Brand() {
   return (
     <Link className="brand-lockup" href="/" aria-label="Sturdy home">
       <BrandMark />
-      <span>sturdy</span>
+      <span>Sturdy</span>
     </Link>
   );
 }
