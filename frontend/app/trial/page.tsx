@@ -8,8 +8,9 @@ export const metadata: Metadata = {
   description: "Choose Standard or Pro and review trial and billing terms.",
 };
 
-export default async function TrialPage({ searchParams }: { searchParams: Promise<{ plan?: string }> }) {
+export default async function TrialPage({ searchParams }: { searchParams: Promise<{ plan?: string; billing_interval?: string }> }) {
   const params = await searchParams;
   const initialPlan = params.plan === "pro" ? "pro" : "standard";
-  return <AuthProvider><TrialSelection initialPlan={initialPlan} /></AuthProvider>;
+  const initialBillingInterval = params.billing_interval === "yearly" ? "yearly" : "monthly";
+  return <AuthProvider><TrialSelection initialPlan={initialPlan} initialBillingInterval={initialBillingInterval} /></AuthProvider>;
 }

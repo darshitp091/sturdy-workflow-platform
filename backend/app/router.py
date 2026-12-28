@@ -128,7 +128,12 @@ async def create_billing_checkout(
     request: BillingCheckoutRequest,
     context: AuthContext = Depends(require_auth),
 ) -> dict[str, str]:
-    return await create_paddle_checkout(context, workspace_id=request.workspace_id, plan=request.plan)
+    return await create_paddle_checkout(
+        context,
+        workspace_id=request.workspace_id,
+        plan=request.plan,
+        billing_interval=request.billing_interval,
+    )
 
 
 @router.post("/billing/trial-plan-preview")
@@ -136,7 +141,12 @@ async def preview_billing_trial_plan(
     request: BillingTrialPlanRequest,
     context: AuthContext = Depends(require_auth),
 ) -> dict[str, str]:
-    return await preview_paddle_trial_plan(context, workspace_id=request.workspace_id, plan=request.plan)
+    return await preview_paddle_trial_plan(
+        context,
+        workspace_id=request.workspace_id,
+        plan=request.plan,
+        billing_interval=request.billing_interval,
+    )
 
 
 @router.post("/billing/trial-plan")
@@ -150,6 +160,7 @@ async def update_billing_trial_plan(
         plan=request.plan,
         expected_amount=request.expected_amount,
         expected_currency_code=request.expected_currency_code,
+        billing_interval=request.billing_interval,
     )
 
 

@@ -36,13 +36,20 @@ PADDLE_ADJUSTMENT_EVENTS = {"adjustment.created", "adjustment.updated"}
 PADDLE_STATUSES = {"active", "trialing", "past_due", "paused", "canceled"}
 
 
-def _price_ids(settings: Any | None = None) -> dict[str, str]:
+def _price_ids(settings: Any | None = None, billing_interval: str = "monthly") -> dict[str, str]:
     settings = settings or get_settings()
+    if billing_interval == "yearly":
+        return {"standard": settings.paddle_standard_annual_price_id, "pro": settings.paddle_pro_annual_price_id}
     return {"standard": settings.paddle_standard_price_id, "pro": settings.paddle_pro_price_id}
 
 
-def _trial_price_ids(settings: Any | None = None) -> dict[str, str]:
+def _trial_price_ids(settings: Any | None = None, billing_interval: str = "monthly") -> dict[str, str]:
     settings = settings or get_settings()
+    if billing_interval == "yearly":
+        return {
+            "standard": settings.paddle_standard_annual_trial_price_id,
+            "pro": settings.paddle_pro_annual_trial_price_id,
+        }
     return {"standard": settings.paddle_standard_trial_price_id, "pro": settings.paddle_pro_trial_price_id}
 
 
@@ -50,13 +57,38 @@ def _all_price_ids(settings: Any | None = None) -> dict[str, str]:
     return {**_price_ids(settings), **{f"{plan}_trial": price_id for plan, price_id in _trial_price_ids(settings).items()}}
 
 
+def _annual_billing_available(settings: Any | None = None) -> bool:
+    settings = settings or get_settings()
+    annual_ids = [*_price_ids(settings, "yearly").values(), *_trial_price_ids(settings, "yearly").values()]
+    all_ids = [*_all_price_ids(settings).values(), *annual_ids]
+    return (
+        all(PADDLE_PRICE_ID_PATTERN.fullmatch(price_id or "") for price_id in all_ids)
+        and len(set(all_ids)) == 8
+    )
+
+
 def _plan_for_price_id(price_id: str, settings: Any | None = None) -> tuple[str, bool] | None:
-    for plan, configured_price_id in _trial_price_ids(settings).items():
-        if configured_price_id and price_id == configured_price_id:
-            return plan, True
-    for plan, configured_price_id in _price_ids(settings).items():
-        if configured_price_id and price_id == configured_price_id:
-            return plan, False
+    settings = settings or get_settings()
+    for billing_interval in ("monthly", "yearly"):
+        if billing_interval == "yearly" and not _annual_billing_available(settings):
+            continue
+        for plan, configured_price_id in _trial_price_ids(settings, billing_interval).items():
+            if configured_price_id and price_id == configured_price_id:
+                return plan, True
+        for plan, configured_price_id in _price_ids(settings, billing_interval).items():
+            if configured_price_id and price_id == configured_price_id:
+                return plan, False
+    return None
+
+
+def _billing_interval_for_price_id(price_id: str | None, settings: Any | None = None) -> str | None:
+    settings = settings or get_settings()
+    for billing_interval in ("monthly", "yearly"):
+        if billing_interval == "yearly" and not _annual_billing_available(settings):
+            continue
+        configured_ids = [*_price_ids(settings, billing_interval).values(), *_trial_price_ids(settings, billing_interval).values()]
+        if price_id and price_id in configured_ids:
+            return billing_interval
     return None
 
 
@@ -114,8 +146,10 @@ def _execution_limits(settings: Any) -> dict[str, int | None]:
     }
 
 
-def _checkout_disabled_reason(settings: Any | None = None) -> str:
+def _checkout_disabled_reason(settings: Any | None = None, billing_interval: str = "monthly") -> str:
     settings = settings or get_settings()
+    if billing_interval == "yearly" and not _annual_billing_available(settings):
+        return "Yearly checkout requires four distinct annual recurring price IDs for trial and no-trial Standard and Pro."
     if settings.paddle_environment not in PADDLE_API_URLS:
         return "The checkout mode must be set to sandbox or live."
     if settings.paddle_api_url.rstrip("/") != PADDLE_API_URLS[settings.paddle_environment]:
@@ -188,7 +222,7 @@ async def get_billing_status(context: AuthContext, workspace_id: UUID) -> dict[s
     subscriptions = await admin_supabase_request(
         "rest/v1/subscriptions",
         params={
-            "select": "billing_provider,billing_subscription_id,plan,status,current_period_end,scheduled_cancel_at,execution_limit",
+            "select": "billing_provider,billing_subscription_id,plan,status,current_period_end,scheduled_cancel_at,execution_limit,price_id",
             "organization_id": f"eq.{organization_id}",
             "limit": "1",
         },
@@ -220,6 +254,8 @@ async def get_billing_status(context: AuthContext, workspace_id: UUID) -> dict[s
         key: subscription_record.get(key)
         for key in ("billing_provider", "plan", "status", "current_period_end", "scheduled_cancel_at", "execution_limit")
     } if subscription_record else None
+    if subscription and subscription_record:
+        subscription["billing_interval"] = _billing_interval_for_price_id(subscription_record.get("price_id"), settings)
     execution_limit = subscription.get("execution_limit") if subscription else None
     sandbox_checkout_ready = _paddle_sandbox_ready(settings)
     live_checkout_ready = _paddle_live_ready(settings)
@@ -230,6 +266,7 @@ async def get_billing_status(context: AuthContext, workspace_id: UUID) -> dict[s
         "trial_started_at": organization.get("trial_started_at"),
         "trial_ends_at": organization["trial_ends_at"],
         "trial_used": organization.get("trial_started_at") is not None,
+        "annual_billing_available": _annual_billing_available(settings),
         "can_manage": role in {"owner", "admin"},
         "subscription": subscription,
         "latest_refund_status": transactions[0].get("refund_status") if transactions else None,
@@ -305,15 +342,22 @@ async def create_paddle_checkout(
     *,
     workspace_id: UUID,
     plan: str,
+    billing_interval: str = "monthly",
 ) -> dict[str, str]:
     _, organization, _ = await _workspace_billing_context(context, workspace_id)
     settings = get_settings()
     if plan not in {"standard", "pro"}:
         raise HTTPException(status_code=422, detail="Choose a valid plan.")
+    if billing_interval not in {"monthly", "yearly"}:
+        raise HTTPException(status_code=422, detail="Choose monthly or yearly billing.")
     use_trial = organization.get("trial_started_at") is None
-    price_id = (_trial_price_ids(settings) if use_trial else _price_ids(settings)).get(plan)
-    if not _paddle_checkout_ready(settings) or not price_id:
+    if not _paddle_checkout_ready(settings):
         raise HTTPException(status_code=503, detail=_checkout_disabled_reason(settings))
+    if billing_interval == "yearly" and not _annual_billing_available(settings):
+        raise HTTPException(status_code=503, detail=_checkout_disabled_reason(settings, billing_interval))
+    price_id = (_trial_price_ids(settings, billing_interval) if use_trial else _price_ids(settings, billing_interval)).get(plan)
+    if not price_id:
+        raise HTTPException(status_code=503, detail=_checkout_disabled_reason(settings, billing_interval))
     if organization.get("billing_provider") not in {None, "paddle"}:
         raise HTTPException(status_code=409, detail="This organization already uses another billing provider.")
 
@@ -345,6 +389,7 @@ async def create_paddle_checkout(
             "custom_data": {
                 "sturdy_organization_id": organization_id,
                 "sturdy_plan": plan,
+                "sturdy_billing_interval": billing_interval,
             },
         }
         if not use_trial and organization.get("billing_customer_id"):
@@ -417,17 +462,23 @@ async def preview_paddle_trial_plan(
     *,
     workspace_id: UUID,
     plan: str,
+    billing_interval: str = "monthly",
 ) -> dict[str, str]:
     _, organization, _ = await _workspace_billing_context(context, workspace_id)
     subscription = await _current_paddle_subscription(context, organization)
     if plan not in {"standard", "pro"}:
         raise HTTPException(status_code=422, detail="Choose a valid plan.")
+    if billing_interval not in {"monthly", "yearly"}:
+        raise HTTPException(status_code=422, detail="Choose monthly or yearly billing.")
     if subscription.get("status") != "trialing" or organization.get("trial_started_at") is None:
         raise HTTPException(status_code=409, detail="Plan changes are available here only during an active trial.")
-    if subscription.get("plan") == plan:
-        raise HTTPException(status_code=409, detail="This organization is already on that trial plan.")
-    price_id = _trial_price_ids().get(plan)
-    if not price_id or not _paddle_api_configured(get_settings()):
+    settings = get_settings()
+    if subscription.get("plan") == plan and _billing_interval_for_price_id(subscription.get("price_id"), settings) == billing_interval:
+        raise HTTPException(status_code=409, detail="This organization is already on that trial plan and billing interval.")
+    if billing_interval == "yearly" and not _annual_billing_available(settings):
+        raise HTTPException(status_code=503, detail=_checkout_disabled_reason(settings, billing_interval))
+    price_id = _trial_price_ids(settings, billing_interval).get(plan)
+    if not price_id or not _paddle_api_configured(settings):
         raise HTTPException(status_code=503, detail="Subscription management is not configured.")
     preview = await _paddle_api_request(
         f"/subscriptions/{subscription['billing_subscription_id']}/preview",
@@ -436,7 +487,7 @@ async def preview_paddle_trial_plan(
         checkout=False,
     )
     amount, currency = _preview_recurring_total(preview)
-    return {"plan": plan, "amount": amount, "currency_code": currency}
+    return {"plan": plan, "billing_interval": billing_interval, "amount": amount, "currency_code": currency}
 
 
 async def update_paddle_trial_plan(
@@ -446,17 +497,23 @@ async def update_paddle_trial_plan(
     plan: str,
     expected_amount: str,
     expected_currency_code: str,
+    billing_interval: str = "monthly",
 ) -> dict[str, str]:
     _, organization, _ = await _workspace_billing_context(context, workspace_id)
     subscription = await _current_paddle_subscription(context, organization)
     if plan not in {"standard", "pro"}:
         raise HTTPException(status_code=422, detail="Choose a valid plan.")
+    if billing_interval not in {"monthly", "yearly"}:
+        raise HTTPException(status_code=422, detail="Choose monthly or yearly billing.")
     if subscription.get("status") != "trialing" or organization.get("trial_started_at") is None:
         raise HTTPException(status_code=409, detail="Plan changes are available here only during an active trial.")
-    if subscription.get("plan") == plan:
-        raise HTTPException(status_code=409, detail="This organization is already on that trial plan.")
-    price_id = _trial_price_ids().get(plan)
-    if not price_id or not _paddle_api_configured(get_settings()):
+    settings = get_settings()
+    if subscription.get("plan") == plan and _billing_interval_for_price_id(subscription.get("price_id"), settings) == billing_interval:
+        raise HTTPException(status_code=409, detail="This organization is already on that trial plan and billing interval.")
+    if billing_interval == "yearly" and not _annual_billing_available(settings):
+        raise HTTPException(status_code=503, detail=_checkout_disabled_reason(settings, billing_interval))
+    price_id = _trial_price_ids(settings, billing_interval).get(plan)
+    if not price_id or not _paddle_api_configured(settings):
         raise HTTPException(status_code=503, detail="Subscription management is not configured.")
 
     subscription_id = subscription["billing_subscription_id"]
@@ -478,7 +535,7 @@ async def update_paddle_trial_plan(
     ] if isinstance(items, list) else []
     if updated.get("id") != subscription_id or updated.get("status") != "trialing" or price_id not in updated_prices:
         raise HTTPException(status_code=502, detail="The requested trial plan change could not be confirmed.")
-    return {"plan": plan, "status": "trialing"}
+    return {"plan": plan, "billing_interval": billing_interval, "status": "trialing"}
 
 
 async def _request_full_refund(

@@ -39,10 +39,13 @@ export function AuthForm({ mode, initialMessage = "" }: { mode: AuthMode; initia
   }
 
   function getSignupNextPath(includeConsentMarker = false) {
-    const requestedPlan = new URLSearchParams(window.location.search).get("plan");
+    const searchParams = new URLSearchParams(window.location.search);
+    const requestedPlan = searchParams.get("plan");
     const plan = requestedPlan === "pro" ? "pro" : requestedPlan === "standard" ? "standard" : "";
+    const billingInterval = searchParams.get("billing_interval") === "yearly" ? "yearly" : "monthly";
     const params = new URLSearchParams();
     if (plan) params.set("plan", plan);
+    params.set("billing_interval", billingInterval);
     if (includeConsentMarker) params.set("policy_version", POLICY_VERSION);
     const query = params.toString();
     return `/trial${query ? `?${query}` : ""}`;

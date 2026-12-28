@@ -7,6 +7,7 @@ import type { Paddle } from "@paddle/paddle-js";
 
 import { useAuth } from "@/components/auth-provider";
 import { apiRequest, type Organization, type Workspace } from "@/lib/api";
+import type { BillingInterval } from "@/lib/pricing";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 type BillingStatus = {
@@ -15,6 +16,7 @@ type BillingStatus = {
   trial_started_at: string | null;
   trial_ends_at: string | null;
   trial_used: boolean;
+  annual_billing_available: boolean;
   can_manage: boolean;
   latest_refund_status: string | null;
   subscription: {
@@ -24,6 +26,7 @@ type BillingStatus = {
     current_period_end: string | null;
     scheduled_cancel_at: string | null;
     execution_limit: number | null;
+    billing_interval: BillingInterval | null;
   } | null;
   usage: { period_start: string; executions_started: number; execution_limit: number | null };
   usage_limit_pending: boolean;
@@ -66,7 +69,7 @@ export default function SettingsPage() {
   const [checkoutError, setCheckoutError] = useState("");
   const [checkoutNotice, setCheckoutNotice] = useState("");
   const [checkoutPlan, setCheckoutPlan] = useState("");
-  const [trialPlanPreview, setTrialPlanPreview] = useState<{ plan: "standard" | "pro"; amount: string; currency_code: string } | null>(null);
+  const [trialPlanPreview, setTrialPlanPreview] = useState<{ plan: "standard" | "pro"; billing_interval: BillingInterval; amount: string; currency_code: string } | null>(null);
   const [trialPlanLoading, setTrialPlanLoading] = useState(false);
   const [cancellationConfirmation, setCancellationConfirmation] = useState(false);
   const [cancellingSubscription, setCancellingSubscription] = useState(false);
@@ -385,16 +388,16 @@ export default function SettingsPage() {
     }
   }
 
-  async function previewTrialPlanChange(plan: "standard" | "pro") {
+  async function previewTrialPlanChange(plan: "standard" | "pro", billingInterval: BillingInterval) {
     if (!accessToken || !workspace) return;
     setTrialPlanLoading(true);
     setCheckoutError("");
     setCheckoutNotice("");
     setTrialPlanPreview(null);
     try {
-      setTrialPlanPreview(await apiRequest<{ plan: "standard" | "pro"; amount: string; currency_code: string }>("/billing/trial-plan-preview", accessToken, {
+      setTrialPlanPreview(await apiRequest<{ plan: "standard" | "pro"; billing_interval: BillingInterval; amount: string; currency_code: string }>("/billing/trial-plan-preview", accessToken, {
         method: "POST",
-        body: JSON.stringify({ workspace_id: workspace.id, plan }),
+        body: JSON.stringify({ workspace_id: workspace.id, plan, billing_interval: billingInterval }),
       }));
     } catch (requestError) {
       setCheckoutError(requestError instanceof Error ? requestError.message : "Could not preview the trial plan change.");
@@ -409,11 +412,12 @@ export default function SettingsPage() {
     setCheckoutError("");
     setCheckoutNotice("");
     try {
-      const result = await apiRequest<{ plan: "standard" | "pro"; status: string }>("/billing/trial-plan", accessToken, {
+      const result = await apiRequest<{ plan: "standard" | "pro"; billing_interval: BillingInterval; status: string }>("/billing/trial-plan", accessToken, {
         method: "POST",
         body: JSON.stringify({
           workspace_id: workspace.id,
           plan: trialPlanPreview.plan,
+          billing_interval: trialPlanPreview.billing_interval,
           expected_amount: trialPlanPreview.amount,
           expected_currency_code: trialPlanPreview.currency_code,
         }),
@@ -421,10 +425,10 @@ export default function SettingsPage() {
       setBillingStatus((current) => current ? {
         ...current,
         plan: result.plan,
-        subscription: current.subscription ? { ...current.subscription, plan: result.plan } : null,
+        subscription: current.subscription ? { ...current.subscription, plan: result.plan, billing_interval: result.billing_interval } : null,
       } : current);
       setTrialPlanPreview(null);
-      setCheckoutNotice(`Your trial plan is now ${result.plan}. The displayed recurring price will apply when the trial ends; no charge was made for this change.`);
+      setCheckoutNotice(`Your trial plan is now ${result.plan} with ${result.billing_interval} billing. The displayed recurring price will apply when the trial ends; no charge was made for this change.`);
       await refreshBillingStatus();
     } catch (requestError) {
       setCheckoutError(requestError instanceof Error ? requestError.message : "Could not update the trial plan.");
@@ -471,7 +475,7 @@ export default function SettingsPage() {
     }
   }
 
-  async function startPaddleCheckout(plan: "standard" | "pro") {
+  async function startPaddleCheckout(plan: "standard" | "pro", billingInterval: BillingInterval) {
     if (!accessToken || !workspace || !paddle || !billingStatus?.checkout_available) return;
     if (billingStatus.checkout_environment !== paddleEnvironment) {
       setCheckoutError("The frontend and backend checkout modes do not match.");
@@ -479,13 +483,18 @@ export default function SettingsPage() {
     }
     const isLiveCheckout = billingStatus.checkout_environment === "live";
     if (isLiveCheckout && !window.confirm("This opens live checkout. If you complete payment, your real payment method may be charged. Continue?")) return;
-    setCheckoutPlan(plan);
+    if (billingInterval === "yearly" && !billingStatus.annual_billing_available) {
+      setCheckoutError("Yearly billing is not configured yet. Choose monthly billing or try again later.");
+      return;
+    }
+    const checkoutKey = `${plan}-${billingInterval}`;
+    setCheckoutPlan(checkoutKey);
     setCheckoutError("");
     setCheckoutNotice("");
     try {
       const transaction = await apiRequest<{ transaction_id: string }>("/billing/checkout", accessToken, {
         method: "POST",
-        body: JSON.stringify({ workspace_id: workspace.id, plan }),
+        body: JSON.stringify({ workspace_id: workspace.id, plan, billing_interval: billingInterval }),
       });
       paddle.Checkout.open({ transactionId: transaction.transaction_id });
       setCheckoutNotice(isLiveCheckout
@@ -606,7 +615,7 @@ export default function SettingsPage() {
             <div className="settings-value"><span>Executions this month</span><strong>{billingStatus.usage.executions_started.toLocaleString()}</strong></div>
             <div className="settings-value"><span>Monthly execution cap</span><strong>{billingStatus.usage_limit_pending ? "Pending approval" : billingStatus.usage.execution_limit?.toLocaleString()}</strong></div>
           </div>
-          {billingStatus.subscription && <p className="billing-muted">Subscription status: <strong>{billingStatus.subscription.status}</strong>{billingStatus.subscription.current_period_end ? ` · Renews or ends ${new Date(billingStatus.subscription.current_period_end).toLocaleDateString()}` : ""}{scheduledCancelDate ? ` · Cancellation scheduled ${scheduledCancelDate}` : ""}</p>}
+          {billingStatus.subscription && <p className="billing-muted">Subscription status: <strong>{billingStatus.subscription.status}</strong>{billingStatus.subscription.billing_interval ? ` · Billed ${billingStatus.subscription.billing_interval}` : ""}{billingStatus.subscription.current_period_end ? ` · Renews or ends ${new Date(billingStatus.subscription.current_period_end).toLocaleDateString()}` : ""}{scheduledCancelDate ? ` · Cancellation scheduled ${scheduledCancelDate}` : ""}</p>}
           {billingStatus.latest_refund_status === "pending_approval" || billingStatus.latest_refund_status === "requested" ? <p className="billing-pending-note">Your payment provider is reviewing the refund request. Access is paused only if approved; if rejected, cancellation still stops the next renewal.</p> : null}
           {billingStatus.latest_refund_status === "approved" && <p className="billing-inline-error">The payment provider approved a refund for this subscription. Workspace execution access is paused.</p>}
           {billingStatus.latest_refund_status === "rejected" && <p className="billing-pending-note">The payment provider rejected the refund request. Your cancellation still stops the next renewal; access remains through the paid period.</p>}
@@ -621,12 +630,15 @@ export default function SettingsPage() {
         {checkoutNotice && <p className="billing-inline-success" role="status">{checkoutNotice}</p>}
         {billingStatus?.can_manage && currentSubscription?.status === "trialing" && <div className="billing-action-card">
           <strong>Change your trial plan</strong>
-          <p>Preview the recurring price first. A confirmed change updates this trial and does not charge now or ask you to enter payment details again.</p>
+          <p>Preview the recurring price and billing interval first. A confirmed change updates this trial and does not charge now or ask you to enter payment details again.</p>
           <div className="billing-checkout-actions">
-            {(["standard", "pro"] as const).filter((plan) => plan !== currentSubscription.plan).map((plan) => <button key={plan} className="button button-secondary button-compact" type="button" onClick={() => void previewTrialPlanChange(plan)} disabled={trialPlanLoading}>{trialPlanLoading ? "Loading price…" : `Preview ${plan === "standard" ? "Standard" : "Pro"}`}</button>)}
+          {(["standard", "pro"] as const).flatMap((plan) => (["monthly", "yearly"] as const)
+            .filter((interval) => plan !== currentSubscription.plan || interval !== currentSubscription.billing_interval)
+            .map((interval) => <button key={`${plan}-${interval}`} className="button button-secondary button-compact" type="button" onClick={() => void previewTrialPlanChange(plan, interval)} disabled={trialPlanLoading || (interval === "yearly" && !billingStatus.annual_billing_available)}>{trialPlanLoading ? "Loading price…" : `Preview ${plan === "standard" ? "Standard" : "Pro"} ${interval}`}</button>))}
           </div>
+          {!billingStatus.annual_billing_available && <p className="billing-muted">Yearly billing will be available after the annual prices are configured.</p>}
           {trialPlanPreview && <div className="billing-plan-confirmation" role="status">
-            <p>After the trial, your payment method will be charged <strong>{formatBillingAmount(trialPlanPreview.amount, trialPlanPreview.currency_code)}</strong> per billing period for {trialPlanPreview.plan === "standard" ? "Standard" : "Pro"}, plus any applicable taxes. No charge is due now.</p>
+          <p>After the trial, your payment method will be charged <strong>{formatBillingAmount(trialPlanPreview.amount, trialPlanPreview.currency_code)}</strong> per {trialPlanPreview.billing_interval === "yearly" ? "year" : "month"} for {trialPlanPreview.plan === "standard" ? "Standard" : "Pro"}, plus any applicable taxes. No charge is due now.</p>
             <div className="settings-inline-actions"><button className="button button-primary button-compact" type="button" onClick={() => void confirmTrialPlanChange()} disabled={trialPlanLoading}>{trialPlanLoading ? "Updating…" : "Confirm trial plan change"}</button><button className="settings-text-button" type="button" onClick={() => setTrialPlanPreview(null)} disabled={trialPlanLoading}>Keep current plan</button></div>
           </div>}
         </div>}
@@ -637,10 +649,15 @@ export default function SettingsPage() {
         </div>}
         {billingStatus && currentSubscription?.status === "canceled" && billingStatus.trial_used && <p className="billing-muted">This workspace has already used its free trial. You can rejoin on Standard or Pro without another trial.</p>}
         {billingStatus?.can_manage && (!currentSubscription || currentSubscription.status === "canceled") && <div className="billing-checkout-actions">
-          <button className="button button-secondary button-compact" type="button" onClick={() => void startPaddleCheckout("standard")} disabled={!checkoutReady || Boolean(checkoutPlan)}>{checkoutPlan === "standard" ? "Opening checkout…" : "Standard"}</button>
-          <button className="button button-primary button-compact" type="button" onClick={() => void startPaddleCheckout("pro")} disabled={!checkoutReady || Boolean(checkoutPlan)}>{checkoutPlan === "pro" ? "Opening checkout…" : "Pro"}</button>
+          {(["standard", "pro"] as const).flatMap((plan) => (["monthly", "yearly"] as const).map((interval) => {
+            const checkoutKey = `${plan}-${interval}`;
+            const isPro = plan === "pro";
+            const unavailableYearly = interval === "yearly" && !billingStatus.annual_billing_available;
+            return <button key={checkoutKey} className={`button ${isPro ? "button-primary" : "button-secondary"} button-compact`} type="button" onClick={() => void startPaddleCheckout(plan, interval)} disabled={!checkoutReady || Boolean(checkoutPlan) || unavailableYearly}>{checkoutPlan === checkoutKey ? "Opening checkout…" : `${isPro ? "Pro" : "Standard"} ${interval}`}</button>;
+          }))}
           <Link className="billing-pricing-link" href="/pricing">View plan details</Link>
         </div>}
+        {billingStatus && billingStatus.can_manage && (!currentSubscription || currentSubscription.status === "canceled") && !billingStatus.annual_billing_available && <p className="billing-muted">Yearly billing is unavailable until annual pricing is configured.</p>}
         {billingStatus && !billingStatus.can_manage && <p className="billing-muted">Only your workspace owner or admin can start, change, or cancel the subscription.</p>}
         {billingStatus?.checkout_environment === "live" && billingStatus.live_checkout_enabled && <p className="billing-live-gate">Live checkout is enabled. Completing it can create a real subscription and charge; review the final amount and terms carefully.</p>}
       </article>

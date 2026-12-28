@@ -29,6 +29,10 @@ class Settings:
     paddle_pro_price_id: str
     paddle_standard_trial_price_id: str
     paddle_pro_trial_price_id: str
+    paddle_standard_annual_price_id: str
+    paddle_pro_annual_price_id: str
+    paddle_standard_annual_trial_price_id: str
+    paddle_pro_annual_trial_price_id: str
     paddle_live_checkout_enabled: bool
     paddle_standard_execution_limit: int | None
     paddle_pro_execution_limit: int | None
@@ -117,6 +121,10 @@ def get_settings() -> Settings:
         paddle_pro_price_id=os.getenv("PADDLE_PRO_PRICE_ID", ""),
         paddle_standard_trial_price_id=os.getenv("PADDLE_STANDARD_TRIAL_PRICE_ID", ""),
         paddle_pro_trial_price_id=os.getenv("PADDLE_PRO_TRIAL_PRICE_ID", ""),
+        paddle_standard_annual_price_id=os.getenv("PADDLE_STANDARD_ANNUAL_PRICE_ID", ""),
+        paddle_pro_annual_price_id=os.getenv("PADDLE_PRO_ANNUAL_PRICE_ID", ""),
+        paddle_standard_annual_trial_price_id=os.getenv("PADDLE_STANDARD_ANNUAL_TRIAL_PRICE_ID", ""),
+        paddle_pro_annual_trial_price_id=os.getenv("PADDLE_PRO_ANNUAL_TRIAL_PRICE_ID", ""),
         paddle_live_checkout_enabled=os.getenv("PADDLE_LIVE_CHECKOUT_ENABLED", "false").strip().lower() in {"1", "true", "yes"},
         paddle_standard_execution_limit=_execution_limit_setting("PADDLE_STANDARD_EXECUTION_LIMIT", 10_000),
         paddle_pro_execution_limit=_execution_limit_setting("PADDLE_PRO_EXECUTION_LIMIT", 100_000),

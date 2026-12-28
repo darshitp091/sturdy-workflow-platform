@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test:signup": "node --test scripts/test_signup_validation.mjs",
+    "test:pricing": "node --test scripts/test_pricing.mjs",
     "test:paddle-checkout": "node --test scripts/test_paddle_default_checkout.mjs"
   },
   "dependencies": {

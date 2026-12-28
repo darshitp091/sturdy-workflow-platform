@@ -9,18 +9,22 @@ import type { Paddle } from "@paddle/paddle-js";
 import { useAuth } from "@/components/auth-provider";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { apiRequest, type Workspace } from "@/lib/api";
+import { calculateAnnualPricing, formatUsdCents, type BillingInterval } from "@/lib/pricing";
 
 type Plan = "standard" | "pro";
+const monthlyPlanPrices = { standard: 4900, pro: 12900 } as const;
 type BillingStatus = {
   plan: string;
   trial_started_at: string | null;
   trial_ends_at: string | null;
   trial_used: boolean;
+  annual_billing_available: boolean;
   can_manage: boolean;
   subscription: {
     status: string;
     current_period_end: string | null;
     scheduled_cancel_at: string | null;
+    billing_interval: BillingInterval | null;
   } | null;
   latest_refund_status: string | null;
   checkout_environment: "sandbox" | "live";
@@ -31,12 +35,19 @@ type BillingStatus = {
 const paddleClientToken = process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN ?? "";
 const paddleEnvironment = process.env.NEXT_PUBLIC_PADDLE_ENVIRONMENT === "live" ? "live" : "sandbox";
 
-export function TrialSelection({ initialPlan }: { initialPlan: Plan }) {
+export function TrialSelection({
+  initialPlan,
+  initialBillingInterval,
+}: {
+  initialPlan: Plan;
+  initialBillingInterval: BillingInterval;
+}) {
   const { accessToken, status: authStatus } = useAuth();
   const router = useRouter();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [billing, setBilling] = useState<BillingStatus | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<Plan>(initialPlan);
+  const [selectedBillingInterval, setSelectedBillingInterval] = useState<BillingInterval>(initialBillingInterval);
   const [acceptedBillingTerms, setAcceptedBillingTerms] = useState(false);
   const [paddle, setPaddle] = useState<Paddle | null>(null);
   const [loadedForToken, setLoadedForToken] = useState<string | null>(null);
@@ -114,6 +125,10 @@ export function TrialSelection({ initialPlan }: { initialPlan: Plan }) {
 
   async function startCheckout() {
     if (!accessToken || !workspace || !billing?.checkout_available || !paddle || !acceptedBillingTerms) return;
+    if (selectedBillingInterval === "yearly" && !billing.annual_billing_available) {
+      setError("Yearly billing is not configured yet. Choose monthly billing or try again later.");
+      return;
+    }
     if (billing.checkout_environment !== paddleEnvironment) {
       setError("The checkout environment does not match the backend. Checkout is blocked.");
       return;
@@ -125,12 +140,12 @@ export function TrialSelection({ initialPlan }: { initialPlan: Plan }) {
     try {
       const transaction = await apiRequest<{ transaction_id: string }>("/billing/checkout", accessToken, {
         method: "POST",
-        body: JSON.stringify({ workspace_id: workspace.id, plan: selectedPlan }),
+        body: JSON.stringify({ workspace_id: workspace.id, plan: selectedPlan, billing_interval: selectedBillingInterval }),
       });
       paddle.Checkout.open({ transactionId: transaction.transaction_id });
       setNotice(billing.trial_used
         ? "Review the plan price and renewal terms before confirming your subscription."
-        : "Your payment provider will collect your payment method. No charge is due during the seven-day trial; the displayed plan price will be charged when the trial ends unless you cancel first.");
+        : `Your payment provider will collect your payment method. No charge is due during the seven-day trial; the displayed ${selectedBillingInterval === "yearly" ? "annual" : "monthly"} price will be charged when the trial ends unless you cancel first.`);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : `Could not open ${billing.checkout_environment} checkout.`);
     } finally {
@@ -145,6 +160,7 @@ export function TrialSelection({ initialPlan }: { initialPlan: Plan }) {
     billing?.can_manage
     &&
     billing?.checkout_available
+    && (selectedBillingInterval !== "yearly" || billing.annual_billing_available)
     && billing.checkout_environment === paddleEnvironment
     && paddle,
   );
@@ -162,9 +178,9 @@ export function TrialSelection({ initialPlan }: { initialPlan: Plan }) {
         </p>
       </section>
       <section className="trial-selection-content content-width" aria-label="Choose a plan">
-        {authStatus === "signed-out" && <div className="trial-status-card"><h2>Sign in to choose a plan</h2><p>Your plan selection is attached to your Sturdy workspace.</p><Link className="button button-primary" href="/login?next=%2Ftrial">Sign in</Link></div>}
+        {authStatus === "signed-out" && <div className="trial-status-card"><h2>Sign in to choose a plan</h2><p>Your plan selection is attached to your Sturdy workspace.</p><Link className="button button-primary" href={`/login?${new URLSearchParams({ next: `/trial?plan=${selectedPlan}&billing_interval=${selectedBillingInterval}` }).toString()}`}>Sign in</Link></div>}
         {authStatus === "unconfigured" && <p className="trial-error" role="alert">Sign-in is not configured for this deployment. Contact support or try again later.</p>}
-        {authStatus === "error" && <p className="trial-error" role="alert">Your sign-in session could not be restored. <Link href="/login?next=%2Ftrial">Sign in again</Link>.</p>}
+        {authStatus === "error" && <p className="trial-error" role="alert">Your sign-in session could not be restored. <Link href={`/login?${new URLSearchParams({ next: `/trial?plan=${selectedPlan}&billing_interval=${selectedBillingInterval}` }).toString()}`}>Sign in again</Link>.</p>}
         {loading && <p className="trial-status-card" role="status">Loading your workspace and available plans…</p>}
         {error && <p className="trial-error" role="alert">{error}</p>}
         {!loading && refundApprovedBeforeCancellation && <div className="trial-status-card" role="status"><h2>Refund approved</h2><p>Your payment provider approved the refund, so workspace access is paused. Your cancellation remains in effect. Once the subscription is confirmed as canceled, you can rejoin on a paid plan without another trial.</p></div>}
@@ -183,24 +199,38 @@ export function TrialSelection({ initialPlan }: { initialPlan: Plan }) {
                 {plan === "pro" && <span className="trial-plan-badge">More room to grow</span>}
                 <span className="section-label">{plan === "standard" ? "Standard" : "Pro"}</span>
                 <strong>{plan === "standard" ? "For essential workflows" : "For growing teams"}</strong>
-                <span>Monthly recurring price and currency shown before confirmation.</span>
+                <span>{selectedBillingInterval === "yearly"
+                  ? `${formatUsdCents(calculateAnnualPricing(monthlyPlanPrices[plan]).annualTotalCents)} billed yearly after the trial.`
+                  : `${formatUsdCents(monthlyPlanPrices[plan])} billed monthly after the trial.`}</span>
                 <span className="trial-plan-action">{selectedPlan === plan ? "Selected" : `Choose ${plan === "standard" ? "Standard" : "Pro"}`}</span>
               </button>
             ))}
           </div>
+          <fieldset className="trial-interval-picker">
+            <legend>Billing frequency</legend>
+            <label className={selectedBillingInterval === "monthly" ? "is-selected" : ""}>
+              <input type="radio" name="trial-billing-interval" value="monthly" checked={selectedBillingInterval === "monthly"} onChange={() => { setSelectedBillingInterval("monthly"); setAcceptedBillingTerms(false); }} />
+              Monthly · {formatUsdCents(monthlyPlanPrices[selectedPlan])} billed monthly
+            </label>
+            <label className={`${selectedBillingInterval === "yearly" ? "is-selected" : ""}${billing.annual_billing_available ? "" : " is-disabled"}`}>
+              <input type="radio" name="trial-billing-interval" value="yearly" checked={selectedBillingInterval === "yearly"} disabled={!billing.annual_billing_available} onChange={() => { setSelectedBillingInterval("yearly"); setAcceptedBillingTerms(false); }} />
+              {formatUsdCents(calculateAnnualPricing(monthlyPlanPrices[selectedPlan]).equivalentMonthlyCents)}/month · {formatUsdCents(calculateAnnualPricing(monthlyPlanPrices[selectedPlan]).annualTotalCents)} billed yearly · save 20%
+            </label>
+          </fieldset>
+          {!billing.annual_billing_available && <p className="trial-muted">Annual checkout is not configured yet. Monthly billing is available; yearly checkout will appear once the annual prices are set up.</p>}
           <div className="trial-billing-disclosure">
             {trialUsed ? (
-              <p>This workspace has already used its free trial. The selected paid plan’s amount, currency, and renewal terms will be shown before checkout. No new seven-day trial will start.</p>
+              <p>This workspace has already used its free trial. The selected paid plan’s amount, currency, and renewal terms will be shown before checkout. {selectedBillingInterval === "yearly" ? "The selected plan renews annually." : "The selected plan renews monthly."} No new seven-day trial will start.</p>
             ) : (
-              <p>Your free trial lasts seven days from the confirmed subscription start. Unless you cancel before it ends, your payment provider will automatically charge the recurring price shown at checkout and continue renewing on the displayed billing schedule. You can cancel during the trial to avoid the first charge.</p>
+              <p>Your free trial lasts seven days from the confirmed subscription start. Unless you cancel before it ends, your payment provider will automatically charge the {selectedBillingInterval === "yearly" ? "annual" : "monthly"} recurring price shown at checkout and continue renewing on that schedule. You can cancel during the trial to avoid the first charge.</p>
             )}
             <label className="trial-billing-consent">
               <input type="checkbox" checked={acceptedBillingTerms} onChange={(event) => setAcceptedBillingTerms(event.target.checked)} />
-              <span>{trialUsed ? "I understand the selected plan’s recurring price and renewal terms will be shown before I confirm." : "I understand that the payment method I provide will be charged the recurring price shown at checkout when the seven-day trial ends unless I cancel before then."}</span>
+              <span>{trialUsed ? "I understand the selected plan’s recurring price and renewal terms will be shown before I confirm." : `I understand that the payment method I provide will be charged the ${selectedBillingInterval === "yearly" ? "annual" : "monthly"} recurring price shown at checkout when the seven-day trial ends unless I cancel before then.`}</span>
             </label>
             <p className="trial-payment-note">Payment details are entered securely with our payment provider, not Sturdy. The provider stores the payment method. Read our <Link href="/terms" target="_blank">Terms</Link>, <Link href="/privacy" target="_blank">Privacy Policy</Link>, and <Link href="/refunds" target="_blank">Refund and Cancellation Policy</Link>.</p>
             <button className="button button-primary trial-start-button" type="button" onClick={() => void startCheckout()} disabled={!checkoutReady || !acceptedBillingTerms || startingCheckout || loading}>
-              {startingCheckout ? "Preparing checkout…" : trialUsed ? `Continue with ${selectedPlan === "standard" ? "Standard" : "Pro"}` : `Start seven-day ${selectedPlan === "standard" ? "Standard" : "Pro"} trial`}
+              {startingCheckout ? "Preparing checkout…" : trialUsed ? `Continue with ${selectedPlan === "standard" ? "Standard" : "Pro"} ${selectedBillingInterval === "yearly" ? "yearly" : "monthly"}` : `Start seven-day ${selectedPlan === "standard" ? "Standard" : "Pro"} trial`}
             </button>
             {!billing.checkout_available && <p className="trial-muted">Checkout is not configured yet. {billing.checkout_disabled_reason ?? "Please try again later."}</p>}
             {billing.checkout_available && !paddleClientToken && <p className="trial-muted">Checkout client configuration is not available in this frontend yet.</p>}

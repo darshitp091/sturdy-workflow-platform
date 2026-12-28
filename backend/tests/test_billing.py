@@ -23,6 +23,10 @@ STANDARD_PRICE_ID = "pri_" + "a" * 26
 PRO_PRICE_ID = "pri_" + "b" * 26
 STANDARD_TRIAL_PRICE_ID = "pri_" + "c" * 26
 PRO_TRIAL_PRICE_ID = "pri_" + "d" * 26
+STANDARD_ANNUAL_PRICE_ID = "pri_" + "e" * 26
+PRO_ANNUAL_PRICE_ID = "pri_" + "f" * 26
+STANDARD_ANNUAL_TRIAL_PRICE_ID = "pri_" + "g" * 26
+PRO_ANNUAL_TRIAL_PRICE_ID = "pri_" + "h" * 26
 
 
 def admin_context() -> AuthContext:
@@ -40,6 +44,10 @@ def sandbox_settings(**overrides: object) -> SimpleNamespace:
         "paddle_pro_price_id": PRO_PRICE_ID,
         "paddle_standard_trial_price_id": STANDARD_TRIAL_PRICE_ID,
         "paddle_pro_trial_price_id": PRO_TRIAL_PRICE_ID,
+        "paddle_standard_annual_price_id": "",
+        "paddle_pro_annual_price_id": "",
+        "paddle_standard_annual_trial_price_id": "",
+        "paddle_pro_annual_trial_price_id": "",
         "paddle_standard_execution_limit": None,
         "paddle_pro_execution_limit": None,
         "supabase_url": "https://supabase.test",
@@ -47,6 +55,48 @@ def sandbox_settings(**overrides: object) -> SimpleNamespace:
     }
     values.update(overrides)
     return SimpleNamespace(**values)
+
+
+def annual_settings(**overrides: object) -> SimpleNamespace:
+    values: dict[str, object] = {
+        "paddle_standard_annual_price_id": STANDARD_ANNUAL_PRICE_ID,
+        "paddle_pro_annual_price_id": PRO_ANNUAL_PRICE_ID,
+        "paddle_standard_annual_trial_price_id": STANDARD_ANNUAL_TRIAL_PRICE_ID,
+        "paddle_pro_annual_trial_price_id": PRO_ANNUAL_TRIAL_PRICE_ID,
+    }
+    values.update(overrides)
+    return sandbox_settings(**values)
+
+
+def test_annual_prices_are_optional_for_monthly_checkout_and_require_four_distinct_ids() -> None:
+    monthly_only = sandbox_settings()
+    configured = annual_settings()
+
+    assert billing._paddle_mode_ready(monthly_only) is True
+    assert billing._annual_billing_available(monthly_only) is False
+    assert billing._annual_billing_available(configured) is True
+    assert billing._plan_for_price_id(STANDARD_ANNUAL_TRIAL_PRICE_ID, configured) == ("standard", True)
+    assert billing._plan_for_price_id(PRO_ANNUAL_PRICE_ID, configured) == ("pro", False)
+    assert billing._billing_interval_for_price_id(STANDARD_ANNUAL_PRICE_ID, configured) == "yearly"
+    assert billing._billing_interval_for_price_id(STANDARD_PRICE_ID, configured) == "monthly"
+    colliding_prices = annual_settings(paddle_pro_annual_price_id=STANDARD_ANNUAL_PRICE_ID)
+    assert billing._annual_billing_available(colliding_prices) is False
+    assert billing._plan_for_price_id(STANDARD_ANNUAL_PRICE_ID, colliding_prices) is None
+    assert billing._annual_billing_available(annual_settings(paddle_standard_price_id="invalid")) is False
+
+
+def test_settings_read_optional_annual_price_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PADDLE_STANDARD_ANNUAL_PRICE_ID", STANDARD_ANNUAL_PRICE_ID)
+    monkeypatch.setenv("PADDLE_PRO_ANNUAL_PRICE_ID", PRO_ANNUAL_PRICE_ID)
+    monkeypatch.setenv("PADDLE_STANDARD_ANNUAL_TRIAL_PRICE_ID", STANDARD_ANNUAL_TRIAL_PRICE_ID)
+    monkeypatch.setenv("PADDLE_PRO_ANNUAL_TRIAL_PRICE_ID", PRO_ANNUAL_TRIAL_PRICE_ID)
+
+    settings = app_config.get_settings()
+
+    assert settings.paddle_standard_annual_price_id == STANDARD_ANNUAL_PRICE_ID
+    assert settings.paddle_pro_annual_price_id == PRO_ANNUAL_PRICE_ID
+    assert settings.paddle_standard_annual_trial_price_id == STANDARD_ANNUAL_TRIAL_PRICE_ID
+    assert settings.paddle_pro_annual_trial_price_id == PRO_ANNUAL_TRIAL_PRICE_ID
 
 
 def live_settings(**overrides: object) -> SimpleNamespace:
@@ -115,7 +165,11 @@ def test_checkout_requires_owner_and_creates_only_a_sandbox_transaction(monkeypa
     assert paddle_calls[0][1] == {
         "items": [{"price_id": PRO_PRICE_ID, "quantity": 1}],
         "collection_mode": "automatic",
-        "custom_data": {"sturdy_organization_id": str(ORGANIZATION_ID), "sturdy_plan": "pro"},
+        "custom_data": {
+            "sturdy_organization_id": str(ORGANIZATION_ID),
+            "sturdy_plan": "pro",
+            "sturdy_billing_interval": "monthly",
+        },
     }
     assert supabase_calls == [
         "rest/v1/workspaces",
@@ -194,11 +248,12 @@ def test_billing_status_surfaces_pending_usage_cap_without_exposing_provider_ids
     assert status["sandbox_checkout_available"] is False
     assert status["live_checkout_enabled"] is False
     assert status["can_manage"] is True
+    assert status["annual_billing_available"] is False
     assert "billing_customer_id" not in str(status)
 
 
 def test_workspace_member_can_read_sanitized_billing_status_without_management_rights(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(billing, "get_settings", lambda: sandbox_settings(paddle_api_key=""))
+    monkeypatch.setattr(billing, "get_settings", lambda: annual_settings(paddle_api_key=""))
 
     async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> list[dict[str, object]]:
         if path == "rest/v1/workspaces":
@@ -213,7 +268,7 @@ def test_workspace_member_can_read_sanitized_billing_status_without_management_r
 
     async def fake_admin_request(path: str, **kwargs: object) -> list[dict[str, object]]:
         if path == "rest/v1/subscriptions":
-            return [{"billing_provider": "paddle", "billing_subscription_id": "sub_private", "plan": "standard", "status": "active", "current_period_end": "2027-01-01T00:00:00Z", "scheduled_cancel_at": None, "execution_limit": 100}]
+            return [{"billing_provider": "paddle", "billing_subscription_id": "sub_private", "plan": "standard", "status": "active", "current_period_end": "2027-01-01T00:00:00Z", "scheduled_cancel_at": None, "execution_limit": 100, "price_id": STANDARD_ANNUAL_PRICE_ID}]
         if path == "rest/v1/billing_transactions":
             return []
         raise AssertionError(f"Unexpected admin request: {path}")
@@ -224,6 +279,8 @@ def test_workspace_member_can_read_sanitized_billing_status_without_management_r
 
     assert status["can_manage"] is False
     assert status["subscription"]["status"] == "active"
+    assert status["subscription"]["billing_interval"] == "yearly"
+    assert status["annual_billing_available"] is True
     assert "billing_subscription_id" not in str(status)
 
 
@@ -677,14 +734,137 @@ def test_trial_plan_change_previews_price_then_updates_existing_subscription(mon
         admin_context(), workspace_id=WORKSPACE_ID, plan="pro", expected_amount="19900", expected_currency_code="INR"
     ))
 
-    assert preview == {"plan": "pro", "amount": "19900", "currency_code": "INR"}
-    assert result == {"plan": "pro", "status": "trialing"}
+    assert preview == {"plan": "pro", "billing_interval": "monthly", "amount": "19900", "currency_code": "INR"}
+    assert result == {"plan": "pro", "billing_interval": "monthly", "status": "trialing"}
     assert [call[0] for call in paddle_calls] == [
         "/subscriptions/sub_trial/preview",
         "/subscriptions/sub_trial/preview",
         "/subscriptions/sub_trial",
     ]
     assert paddle_calls[-1][1]["items"] == [{"price_id": PRO_TRIAL_PRICE_ID, "quantity": 1}]
+    assert paddle_calls[-1][1]["proration_billing_mode"] == "do_not_bill"
+
+
+@pytest.mark.parametrize(
+    ("trial_started_at", "expected_price_id"),
+    [
+        (None, STANDARD_ANNUAL_TRIAL_PRICE_ID),
+        ("2026-12-23T00:00:00Z", STANDARD_ANNUAL_PRICE_ID),
+    ],
+)
+def test_annual_checkout_uses_trial_or_rejoin_price_without_falling_back_to_monthly(
+    monkeypatch: pytest.MonkeyPatch,
+    trial_started_at: str | None,
+    expected_price_id: str,
+) -> None:
+    monkeypatch.setattr(billing, "get_settings", lambda: annual_settings())
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> list[dict[str, object]]:
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID)}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "owner"}]
+        if path == "rest/v1/subscriptions":
+            return []
+        return [{
+            "id": str(ORGANIZATION_ID),
+            "name": "Sturdy",
+            "plan": "trial",
+            "trial_started_at": trial_started_at,
+            "trial_ends_at": "2026-12-30T00:00:00Z",
+            "billing_provider": None,
+            "billing_customer_id": None,
+        }]
+
+    paddle_payloads: list[dict[str, object]] = []
+
+    async def fake_paddle_request(path: str, payload: dict[str, object]) -> dict[str, object]:
+        paddle_payloads.append(payload)
+        return {"id": "txn_annual_test"}
+
+    async def fake_admin_request(path: str, **kwargs: object) -> bool:
+        return True
+
+    monkeypatch.setattr(billing, "supabase_request", fake_supabase_request)
+    monkeypatch.setattr(billing, "_paddle_api_request", fake_paddle_request)
+    monkeypatch.setattr(billing, "admin_supabase_request", fake_admin_request)
+    asyncio.run(billing.create_paddle_checkout(
+        admin_context(), workspace_id=WORKSPACE_ID, plan="standard", billing_interval="yearly"
+    ))
+
+    assert paddle_payloads[0]["items"] == [{"price_id": expected_price_id, "quantity": 1}]
+    assert paddle_payloads[0]["custom_data"]["sturdy_billing_interval"] == "yearly"
+
+
+def test_annual_checkout_is_rejected_if_annual_prices_are_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(billing, "get_settings", lambda: sandbox_settings())
+
+    async def fake_context(*args: object, **kwargs: object) -> tuple[dict[str, object], dict[str, object], str]:
+        return {}, {"id": str(ORGANIZATION_ID), "trial_started_at": None}, "owner"
+
+    monkeypatch.setattr(billing, "_workspace_billing_context", fake_context)
+    with pytest.raises(HTTPException) as unavailable:
+        asyncio.run(billing.create_paddle_checkout(
+            admin_context(), workspace_id=WORKSPACE_ID, plan="standard", billing_interval="yearly"
+        ))
+
+    assert unavailable.value.status_code == 503
+    assert "annual recurring price IDs" in unavailable.value.detail
+
+
+def test_trial_plan_can_switch_from_monthly_to_yearly_without_charging(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = annual_settings()
+    monkeypatch.setattr(billing, "get_settings", lambda: settings)
+
+    async def fake_supabase_request(path: str, access_token: str, **kwargs: object) -> list[dict[str, object]]:
+        if path == "rest/v1/workspaces":
+            return [{"id": str(WORKSPACE_ID), "organization_id": str(ORGANIZATION_ID)}]
+        if path == "rest/v1/organization_members":
+            return [{"role": "owner"}]
+        if path == "rest/v1/organizations":
+            return [{
+                "id": str(ORGANIZATION_ID),
+                "plan": "standard",
+                "trial_started_at": "2026-12-23T00:00:00Z",
+                "trial_ends_at": "2026-12-30T00:00:00Z",
+                "billing_provider": "paddle",
+                "billing_customer_id": "ctm_existing",
+            }]
+        if path == "rest/v1/subscriptions":
+            return [{
+                "billing_provider": "paddle",
+                "billing_subscription_id": "sub_trial",
+                "plan": "standard",
+                "status": "trialing",
+                "price_id": STANDARD_TRIAL_PRICE_ID,
+            }]
+        raise AssertionError(f"Unexpected request: {path}")
+
+    paddle_calls: list[tuple[str, dict[str, object], dict[str, object]]] = []
+
+    async def fake_paddle_request(path: str, payload: dict[str, object], **kwargs: object) -> dict[str, object]:
+        paddle_calls.append((path, payload, kwargs))
+        if path.endswith("/preview"):
+            return {"recurring_transaction_details": {"currency_code": "USD", "totals": {"grand_total": "47040"}}}
+        return {"id": "sub_trial", "status": "trialing", "items": [{"price": {"id": STANDARD_ANNUAL_TRIAL_PRICE_ID}}]}
+
+    monkeypatch.setattr(billing, "supabase_request", fake_supabase_request)
+    monkeypatch.setattr(billing, "_paddle_api_request", fake_paddle_request)
+    preview = asyncio.run(billing.preview_paddle_trial_plan(
+        admin_context(), workspace_id=WORKSPACE_ID, plan="standard", billing_interval="yearly"
+    ))
+    result = asyncio.run(billing.update_paddle_trial_plan(
+        admin_context(),
+        workspace_id=WORKSPACE_ID,
+        plan="standard",
+        billing_interval="yearly",
+        expected_amount="47040",
+        expected_currency_code="USD",
+    ))
+
+    assert preview == {"plan": "standard", "billing_interval": "yearly", "amount": "47040", "currency_code": "USD"}
+    assert result == {"plan": "standard", "billing_interval": "yearly", "status": "trialing"}
+    assert paddle_calls[-1][1]["items"] == [{"price_id": STANDARD_ANNUAL_TRIAL_PRICE_ID, "quantity": 1}]
     assert paddle_calls[-1][1]["proration_billing_mode"] == "do_not_bill"
 
 

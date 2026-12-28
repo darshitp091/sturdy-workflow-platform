@@ -130,6 +130,14 @@ button { color: inherit; }
 .info-hero h1 { max-width: 700px; font-size: clamp(38px, 5vw, 56px); }
 .info-hero > p:last-child { max-width: 620px; margin: 18px 0 0; color: var(--muted); font-size: 15px; line-height: 1.7; }
 .pricing-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px; padding-bottom: 21px; }
+.pricing-period-picker { display: grid; justify-items: center; gap: 9px; margin: 0 auto 22px; padding: 0; border: 0; color: var(--muted); font-size: 11px; }
+.pricing-period-picker legend { margin-bottom: 8px; color: var(--subtle); text-align: center; }
+.pricing-period-options { display: flex; gap: 5px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+.pricing-period-options label { display: inline-flex; min-height: 34px; align-items: center; gap: 7px; padding: 0 12px; border-radius: 999px; cursor: pointer; }
+.pricing-period-options label.is-selected { background: #26382c; color: var(--ink); }
+.pricing-period-options input { accent-color: var(--green); }
+.pricing-savings-badge { padding: 3px 6px; border-radius: 999px; background: #dcedcf; color: #35572b; font-size: 9px; font-weight: 700; }
+.pricing-annual-total { margin: -4px 0 0 !important; color: var(--green) !important; font-size: 11px; font-weight: 550; }
 .price-card { display: flex; flex-direction: column; min-height: 370px; padding: 27px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .price-card-featured { border-color: #577660; background: linear-gradient(150deg, #1c2a21, #151e19 70%); }
 .price-card .section-label { margin-bottom: 13px; }

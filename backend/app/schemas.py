@@ -184,6 +184,7 @@ class BillingCheckoutRequest(BaseModel):
 
     workspace_id: UUID
     plan: Literal["standard", "pro"]
+    billing_interval: Literal["monthly", "yearly"] = "monthly"
 
 
 class BillingWorkspaceRequest(BaseModel):
@@ -194,6 +195,7 @@ class BillingWorkspaceRequest(BaseModel):
 
 class BillingTrialPlanRequest(BillingWorkspaceRequest):
     plan: Literal["standard", "pro"]
+    billing_interval: Literal["monthly", "yearly"] = "monthly"
 
 
 class BillingTrialPlanUpdateRequest(BillingTrialPlanRequest):
