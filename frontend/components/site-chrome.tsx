@@ -51,8 +51,8 @@ export function SiteFooter() {
       </div>
       <div className="footer-columns">
         <section className="footer-group"><h2>Product</h2><Link href="/product">Product overview</Link><Link href="/pricing">Pricing</Link><Link href="/signup">Get started</Link></section>
-        <section className="footer-group"><h2>Company</h2><Link href="/security">Security</Link><span>About Sturdy <small>Coming soon</small></span></section>
-        <section className="footer-group"><h2>Resources</h2><Link href="/login">Sign in</Link><span>Documentation <small>Coming soon</small></span></section>
+        <section className="footer-group"><h2>Company</h2><Link href="/about">About Sturdy</Link><Link href="/security">Security</Link></section>
+        <section className="footer-group"><h2>Resources</h2><Link href="/product">How Sturdy works</Link><Link href="/login">Sign in</Link></section>
         <section className="footer-group"><h2>Legal</h2><Link href="/terms">Terms of Service</Link><Link href="/privacy">Privacy Policy</Link><Link href="/refunds">Refund and Cancellation</Link><Link href="/ai-usage">AI use and copyright</Link></section>
       </div>
     </footer>

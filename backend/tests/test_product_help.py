@@ -42,8 +42,27 @@ def test_retrieval_returns_only_relevant_versioned_help_articles() -> None:
     assert articles
     assert articles[0]["id"] == "workflow_builder"
     assert len(articles) <= 3
-    assert PRODUCT_HELP_VERSION == "2026-12-19.1"
+    assert PRODUCT_HELP_VERSION == "2026-12-29.2"
     assert {article["id"] for article in articles} <= {article["id"] for article in PRODUCT_HELP_ARTICLES}
+
+
+def test_about_sturdy_article_and_navigation_route_are_available() -> None:
+    articles = product_help.retrieve_product_articles("Tell me about Sturdy")
+
+    assert articles[0]["id"] == "about_sturdy"
+    assert ROUTE_ALLOWLIST["about"] == {
+        "path": "/about",
+        "label": "About Sturdy",
+        "requires_auth": False,
+    }
+
+
+def test_workflow_data_mapping_article_explains_the_safe_reference_contract() -> None:
+    articles = product_help.retrieve_product_articles("How do I map a previous step output into a message?")
+
+    assert articles[0]["id"] == "workflow_data_mapping"
+    assert "{{input#/email}}" in articles[0]["content"]
+    assert "arbitrary code" in articles[0]["content"]
 
 
 def test_public_copilot_cites_sources_and_maps_routes_to_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:

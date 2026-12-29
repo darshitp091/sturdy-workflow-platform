@@ -309,7 +309,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
             fulfill(route, {"connections": integration_connections.copy(), "can_manage": True})
         elif path == "/workflow/capabilities" and request.method == "GET":
             fulfill(route, {
-                "manifest_version": "node-contracts-v1",
+                "manifest_version": "node-contracts-v3",
                 "catalog_available": True,
                 "nodes": [
                     {
@@ -323,6 +323,9 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                         "required_fields": [],
                         "connection_required": False,
                         "ai_config_fields": [],
+                        "data_mapping_fields": [],
+                        "supports_dynamic_data_mapping": False,
+                        "output_data_description": "The JSON payload supplied when the workflow starts; its shape is user-defined.",
                         "config_schema": {"label": {"type": "string", "required": False}},
                         "connectable": False,
                         "workflow_ready": True,
@@ -340,6 +343,9 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                         "required_fields": [],
                         "connection_required": False,
                         "ai_config_fields": ["value"],
+                        "data_mapping_fields": ["value"],
+                        "supports_dynamic_data_mapping": True,
+                        "output_data_description": "An object with one value property containing the configured value.",
                         "config_schema": {"label": {"type": "string", "required": False}, "value": {"type": "json", "required": False}},
                         "connectable": False,
                         "workflow_ready": True,
@@ -357,6 +363,9 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                         "required_fields": ["channel", "text"],
                         "connection_required": True,
                         "ai_config_fields": ["text"],
+                        "data_mapping_fields": ["text"],
+                        "supports_dynamic_data_mapping": True,
+                        "output_data_description": "A provider-defined JSON response; its field names are not declared by Sturdy, so do not assume an output path.",
                         "config_schema": {"label": {"type": "string", "required": False}, "channel": {"type": "string", "required": True}, "text": {"type": "string", "required": True}},
                         "connectable": True,
                         "workflow_ready": True,
@@ -374,6 +383,9 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
                         "required_fields": ["spreadsheet_id", "range", "values"],
                         "connection_required": True,
                         "ai_config_fields": ["values"],
+                        "data_mapping_fields": ["values"],
+                        "supports_dynamic_data_mapping": True,
+                        "output_data_description": "A provider-defined JSON response; its field names are not declared by Sturdy, so do not assume an output path.",
                         "config_schema": {"label": {"type": "string", "required": False}, "spreadsheet_id": {"type": "string", "required": True}, "range": {"type": "string", "required": True}, "values": {"type": "scalar_array", "required": True}},
                         "connectable": True,
                         "workflow_ready": False,
@@ -891,6 +903,12 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
 
         action_card.locator(".node-select-button").click()
         value_field = page.get_by_role("textbox", name="Value to return")
+        value_field.fill("Sturdy saved output")
+        mapping_panel = page.get_by_role("region", name="Previous step input mapping")
+        mapping_panel.get_by_text("Previous output: An object with one value property containing the configured value.").wait_for()
+        mapping_panel.get_by_role("textbox", name="Mapped JSON Pointer path").fill("/email")
+        mapping_panel.get_by_role("button", name="Use this reference").click()
+        assert value_field.input_value() == "{{input#/email}}", "The mapping helper should insert only the bounded input reference."
         value_field.fill("Sturdy saved output")
         run_button = page.get_by_role("button", name="▶ Run saved version")
         assert not run_button.is_enabled(), "A changed workflow must not run before saving."

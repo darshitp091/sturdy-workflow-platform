@@ -1,9 +1,10 @@
 {
   "origin": "https://www.usesturdy.online",
   "name": "Sturdy",
-  "description": "Design workflow automations on a visual canvas, review every execution step, and keep changes traceable with version history.",
+  "description": "Sturdy is a workflow automation platform for teams, with visual workflow design, reviewable AI-assisted drafts for supported actions, step-level execution history, and version history.",
   "indexablePaths": [
     "/",
+    "/about",
     "/product",
     "/pricing",
     "/security",

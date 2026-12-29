@@ -289,6 +289,46 @@ DATA_OPERATION_FIELDS = {
 FILTER_OPERATORS = {"equals", "not_equals", "contains", "exists", "not_exists"}
 REPLAYABLE_NODE_TYPES = {"action.set", *PROVIDER_OPERATIONS, *DATA_OPERATIONS, *AI_NODE_TYPES, *HTTP_NODE_TYPES}
 WORKFLOW_NODE_TYPES = {"trigger.manual", *REPLAYABLE_NODE_TYPES}
+DATA_MAPPING_FIELDS = {
+    "action.set": {"value"},
+    "ai.model": {"prompt"},
+    "action.http": {"query_params_json", "body_json"},
+    "logic.filter": {"value"},
+    "action.google_sheets.append_row": {"values"},
+    "action.slack.send_message": {"text"},
+    "action.gmail.send_email": {"to", "subject", "body"},
+    "action.google_calendar.create_event": {"summary", "start", "end", "description"},
+    "action.notion.create_page": {"title", "content"},
+    "action.airtable.create_record": {"fields_json"},
+    "action.telegram.send_message": {"text"},
+    "action.discord.send_message": {"content"},
+    "action.stripe.create_customer": {"email", "name", "description"},
+    "action.stripe.create_payment_link": {"quantity"},
+    "action.supabase.insert_row": {"values_json"},
+    "action.supabase.read_rows": {"filter_value"},
+}
+JSON_TEXT_CONFIG_FIELDS = {
+    "action.http": {"query_params_json", "body_json"},
+    "action.airtable.create_record": {"fields_json"},
+    "action.supabase.insert_row": {"values_json"},
+}
+NODE_OUTPUT_DESCRIPTIONS = {
+    "trigger.manual": "The JSON payload supplied when the workflow starts; its shape is user-defined.",
+    "action.set": "An object with one value property containing the configured value.",
+    "logic.filter": "An array containing only matching input records; each record's fields are preserved.",
+    "data.sort": "The input array in the selected order; each record's fields are preserved.",
+    "data.limit": "The input array limited to the configured number of items.",
+    "data.rename_fields": "The input object or array of objects with the selected field renamed; other fields are preserved.",
+    "ai.model": "An object with text (the completion), provider, and model properties.",
+    "action.http": "An object with status_code, content_type, and body; body is parsed JSON, plain text, or null.",
+    "action.supabase.read_rows": "An object with rows (an array of row objects) and count properties.",
+}
+INPUT_MAPPING_PATTERN = re.compile(r"\{\{input#(?P<pointer>[^{}]{0,256})\}\}")
+INPUT_MAPPING_INTENT_PATTERN = re.compile(r"(?:\{\{\s*(?:input|nodes?|steps?)\b|\$\{|\$ref\b)", re.IGNORECASE)
+JSON_POINTER_PATTERN = re.compile(r"^(?:/(?:[^~/{}]|~[01])*)*$")
+MAX_INPUT_MAPPING_POINTER_LENGTH = 256
+MAX_INPUT_MAPPING_DEPTH = 16
+MAX_INPUT_MAPPINGS_PER_NODE = 100
 
 CORE_OPERATIONS = {
     "trigger.manual": {
@@ -658,6 +698,138 @@ def _parse_event_datetime(value: Any) -> datetime:
     return parsed
 
 
+def _find_input_mapping_tokens(value: Any) -> list[str]:
+    if isinstance(value, str):
+        matches = list(INPUT_MAPPING_PATTERN.finditer(value))
+        if any(
+            len(match.group("pointer")) > MAX_INPUT_MAPPING_POINTER_LENGTH
+            or not JSON_POINTER_PATTERN.fullmatch(match.group("pointer"))
+            or len(match.group("pointer").split("/")) - 1 > MAX_INPUT_MAPPING_DEPTH
+            for match in matches
+        ):
+            raise ValueError("A workflow input mapping reference has an invalid JSON Pointer.")
+        if INPUT_MAPPING_INTENT_PATTERN.search(INPUT_MAPPING_PATTERN.sub("", value)):
+            raise ValueError("Node settings contain an invalid workflow input mapping reference.")
+        return [match.group(0) for match in matches]
+    if isinstance(value, dict):
+        return [token for item in value.values() for token in _find_input_mapping_tokens(item)]
+    if isinstance(value, list):
+        return [token for item in value for token in _find_input_mapping_tokens(item)]
+    return []
+
+
+def _config_input_mappings(node_type: str, config: Any) -> dict[str, list[str]]:
+    if not isinstance(config, dict):
+        return {}
+    mappings: dict[str, list[str]] = {}
+    for field, value in config.items():
+        if field in JSON_TEXT_CONFIG_FIELDS.get(node_type, set()) and isinstance(value, str):
+            if INPUT_MAPPING_PATTERN.fullmatch(value):
+                tokens = _find_input_mapping_tokens(value)
+            elif INPUT_MAPPING_INTENT_PATTERN.search(value):
+                try:
+                    tokens = _find_input_mapping_tokens(json.loads(value))
+                except (json.JSONDecodeError, TypeError) as error:
+                    raise ValueError("JSON settings with mapped input must be valid JSON.") from error
+            else:
+                tokens = []
+        else:
+            tokens = _find_input_mapping_tokens(value)
+        if tokens:
+            if field not in DATA_MAPPING_FIELDS.get(node_type, set()):
+                raise ValueError(f"Node setting '{field}' does not support mapped input.")
+            mappings[field] = tokens
+    if sum(len(tokens) for tokens in mappings.values()) > MAX_INPUT_MAPPINGS_PER_NODE:
+        raise ValueError("A node has too many input mapping references.")
+    return mappings
+
+
+def has_node_input_mappings(node_type: str, config: Any) -> bool:
+    return bool(_config_input_mappings(node_type, config))
+
+
+def is_input_mapping_reference(value: Any) -> bool:
+    return isinstance(value, str) and INPUT_MAPPING_PATTERN.fullmatch(value) is not None
+
+
+def _input_mapping_value(input_data: Any, token: str) -> Any:
+    match = INPUT_MAPPING_PATTERN.fullmatch(token)
+    if match is None:
+        raise ValueError("Node settings contain an invalid workflow input mapping reference.")
+    pointer = match.group("pointer")
+    current = input_data
+    if not pointer:
+        return current
+    for raw_segment in pointer.split("/")[1:]:
+        segment = raw_segment.replace("~1", "/").replace("~0", "~")
+        if isinstance(current, dict) and segment in current:
+            current = current[segment]
+        elif isinstance(current, list) and re.fullmatch(r"(?:0|[1-9][0-9]*)", segment) and int(segment) < len(current):
+            current = current[int(segment)]
+        else:
+            raise ValueError("A mapped input field is missing from the previous step output.")
+    return current
+
+
+def _mapping_value_as_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    try:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise ValueError("A mapped input value is not valid JSON data.") from error
+
+
+def _resolve_input_mapping_value(value: Any, input_data: Any) -> Any:
+    if isinstance(value, str):
+        exact_match = INPUT_MAPPING_PATTERN.fullmatch(value)
+        if exact_match:
+            return _input_mapping_value(input_data, exact_match.group(0))
+        return INPUT_MAPPING_PATTERN.sub(
+            lambda match: _mapping_value_as_text(_input_mapping_value(input_data, match.group(0))),
+            value,
+        )
+    if isinstance(value, dict):
+        return {key: _resolve_input_mapping_value(item, input_data) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_resolve_input_mapping_value(item, input_data) for item in value]
+    return value
+
+
+def resolve_node_input_mappings(node_type: str, config: dict[str, Any], input_data: Any) -> dict[str, Any]:
+    mappings = _config_input_mappings(node_type, config)
+    if not mappings:
+        return config
+    schema = NODE_CONTRACTS[node_type]["config_schema"]
+    resolved: dict[str, Any] = {}
+    for field, value in config.items():
+        if field in JSON_TEXT_CONFIG_FIELDS.get(node_type, set()) and isinstance(value, str):
+            if not _find_input_mapping_tokens(value):
+                resolved[field] = value
+                continue
+            if INPUT_MAPPING_PATTERN.fullmatch(value):
+                mapped_value = _resolve_input_mapping_value(value, input_data)
+            else:
+                mapped_value = _resolve_input_mapping_value(json.loads(value), input_data)
+            try:
+                resolved[field] = json.dumps(mapped_value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            except (TypeError, ValueError) as error:
+                raise ValueError("Mapped JSON settings contain an invalid value.") from error
+            continue
+        resolved_value = _resolve_input_mapping_value(value, input_data)
+        field_schema = schema.get(field, {})
+        if field_schema.get("type") == "string" and not isinstance(resolved_value, str):
+            resolved_value = _mapping_value_as_text(resolved_value)
+        resolved[field] = resolved_value
+    return resolved
+
+
 def validate_node_config(node_type: str, config: Any, *, require_required: bool = False, _skip_http_validation: bool = False) -> None:
     contract = NODE_CONTRACTS.get(node_type)
     if contract is None:
@@ -666,6 +838,7 @@ def validate_node_config(node_type: str, config: Any, *, require_required: bool 
         raise ValueError("Node settings must be an object.")
 
     config_schema = contract["config_schema"]
+    mappings = _config_input_mappings(node_type, config)
     unexpected = set(config) - set(config_schema)
     if unexpected:
         raise ValueError("Node settings contain an unsupported configuration field.")
@@ -677,6 +850,8 @@ def validate_node_config(node_type: str, config: Any, *, require_required: bool 
     for key, value in config.items():
         field = config_schema[key]
         field_type = field["type"]
+        if key in mappings and isinstance(value, str) and INPUT_MAPPING_PATTERN.fullmatch(value):
+            continue
         if field_type == "string" and not isinstance(value, str):
             raise ValueError(f"Node setting '{key}' must be text.")
         if field_type == "string" and field.get("enum") and value not in field["enum"]:
@@ -763,7 +938,12 @@ def validate_http_request_config(config: Any, allowed_hosts: list[str] | None = 
         or any(part in {".", ".."} for part in path.split("/"))
     ):
         raise ValueError("Use a relative API path without a query string, fragment, escape, or traversal segment.")
-    query_params = _parse_http_json_object(config.get("query_params_json", ""), "query parameters", maximum_items=30)
+    query_params_value = config.get("query_params_json", "")
+    query_params = (
+        {}
+        if isinstance(query_params_value, str) and INPUT_MAPPING_PATTERN.fullmatch(query_params_value)
+        else _parse_http_json_object(query_params_value, "query parameters", maximum_items=30)
+    )
     for key, value in query_params.items():
         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.\[\]-]{1,100}", key) or HTTP_SECRET_FIELD_PATTERN.search(key):
             raise ValueError("HTTP query parameter names are invalid or include a credential field.")
@@ -781,14 +961,15 @@ def validate_http_request_config(config: Any, allowed_hosts: list[str] | None = 
         raise ValueError("GET requests cannot include a request body.")
     if use_input_as_body and body_json.strip():
         raise ValueError("Choose either connected input or a fixed JSON body, not both.")
-    if body_json.strip():
+    body_is_mapped = bool(INPUT_MAPPING_PATTERN.fullmatch(body_json))
+    if body_json.strip() and not body_is_mapped:
         body = _parse_http_json_body(body_json)
         if _contains_http_secret_field(body):
             raise ValueError("Do not include credentials in a generic HTTP request; use a connected integration instead.")
     accept = config.get("accept", "application/json")
     if accept not in {"application/json", "text/plain"}:
         raise ValueError("Choose a supported response format.")
-    body = _parse_http_json_body(body_json) if body_json.strip() else None
+    body = _parse_http_json_body(body_json) if body_json.strip() and not body_is_mapped else None
     return {"host": host, "method": method, "path": path, "query_params": query_params, "body": body, "use_input_as_body": use_input_as_body, "accept": accept}
 
 
@@ -1180,6 +1361,10 @@ def run_workflow(
         if len(reachable) != len(ordered):
             raise ValueError("Every workflow node must be connected to the manual trigger.")
 
+        for node in ordered:
+            if has_node_input_mappings(node["type"], node.get("config", {})) and len(incoming[node["id"]]) != 1:
+                raise ValueError("A mapped input reference requires one connected previous step.")
+
     outputs: dict[str, Any] = {}
     steps: list[dict[str, Any]] = []
     execution_status = "succeeded"
@@ -1200,6 +1385,9 @@ def run_workflow(
             node_type = node["type"]
             config = node.get("config", {})
             validate_node_config(node_type, config, require_required=True)
+            if has_node_input_mappings(node_type, config):
+                config = resolve_node_input_mappings(node_type, config, step_input)
+                validate_node_config(node_type, config, require_required=True)
             handler = NODE_HANDLERS.get(node_type)
             if handler is None:
                 raise ValueError(f"Node type '{node_type}' is not enabled in this execution build.")

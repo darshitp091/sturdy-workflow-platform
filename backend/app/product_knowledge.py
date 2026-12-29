@@ -1,6 +1,7 @@
-PRODUCT_HELP_VERSION = "2026-12-19.1"
+PRODUCT_HELP_VERSION = "2026-12-29.2"
 
 ROUTE_ALLOWLIST = {
+    "about": {"path": "/about", "label": "About Sturdy", "requires_auth": False},
     "product": {"path": "/product", "label": "Product", "requires_auth": False},
     "pricing": {"path": "/pricing", "label": "Pricing", "requires_auth": False},
     "security": {"path": "/security", "label": "Security", "requires_auth": False},
@@ -18,6 +19,12 @@ ROUTE_ALLOWLIST = {
 
 PRODUCT_HELP_ARTICLES = [
     {
+        "id": "about_sturdy",
+        "title": "About Sturdy",
+        "keywords": "about sturdy brand workflow automation platform product teams",
+        "content": "Sturdy is a workflow automation platform for teams. It focuses on visual workflow design, reviewable AI-assisted drafts for supported actions, and traceable execution history. Provider actions depend on backend configuration and workspace connections; a provider appearing in the catalog does not guarantee every action is executable.",
+    },
+    {
         "id": "product_overview",
         "title": "What Sturdy does",
         "keywords": "sturdy product workflow automation canvas inspect runs versions teams",
@@ -26,8 +33,14 @@ PRODUCT_HELP_ARTICLES = [
     {
         "id": "workflow_builder",
         "title": "Build and save workflows",
-        "keywords": "workflow builder edit fields manual trigger canvas save version ai draft",
-        "content": "Built-in workflow nodes include Manual Trigger, Edit Fields, filter, sort, limit, field rename, and an AI completion node when its provider setup is ready. Edit Fields emits a fixed value; data operations have specific supported shapes. The AI completion node uses an organization-owned provider key, and connected input is sent to that provider as context. A workflow draft can be edited on the canvas. Saving and running are explicit user actions; AI-generated drafts are not saved or run automatically.",
+        "keywords": "workflow builder edit fields manual trigger canvas save version ai draft data mapping",
+        "content": "Built-in workflow nodes include Manual Trigger, Edit Fields, filter, sort, limit, field rename, and an AI completion node when its provider setup is ready. Edit Fields can set a fixed value or use a bounded reference to the directly connected previous step. Other action fields support mapping only when the editor lists them. Data operations have specific supported shapes. The AI completion node uses an organization-owned provider key, and connected input is sent to that provider as context. A workflow draft can be edited on the canvas. Saving and running are explicit user actions; AI-generated drafts are not saved or run automatically.",
+    },
+    {
+        "id": "workflow_data_mapping",
+        "title": "Pass data between workflow steps",
+        "keywords": "map pass data output previous step connected node JSON Pointer input reference fields",
+        "content": "For settings that the workflow editor marks as supporting data mapping, use an explicit JSON Pointer reference such as {{input#/email}} to read a field from the directly connected previous step's output. Leave the path empty to pass the whole JSON value where the target field accepts it. This is not a general expression language: arbitrary code and other reference syntaxes are not supported. A missing output path fails that step with a safe error. The AI builder uses a path only when the user states it or the operation contract defines it; otherwise it asks for clarification.",
     },
     {
         "id": "connect_apps",

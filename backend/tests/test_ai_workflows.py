@@ -806,7 +806,7 @@ def test_ai_does_not_repeat_graph_repair_after_second_invalid_result(monkeypatch
     assert len(observed["payloads"]) == 2
 
 
-def test_ai_clarifies_dynamic_data_references_instead_of_inventing_mappings(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ai_compiles_explicit_input_mapping_references(monkeypatch: pytest.MonkeyPatch) -> None:
     response = {
         "state": "ready",
         "message": "Drafted.",
@@ -814,7 +814,7 @@ def test_ai_clarifies_dynamic_data_references_instead_of_inventing_mappings(monk
         "summary": "",
         "nodes": [
             {"key": "start", "type": "trigger.manual", "config": {}},
-            {"key": "set", "type": "action.set", "config": {"value": "{{steps.start.email}}"}},
+            {"key": "set", "type": "action.set", "config": {"value": "{{input#/email}}"}},
         ],
         "connections": [{"source": "start", "target": "set", "source_handle": "out", "target_handle": "in"}],
     }
@@ -825,10 +825,30 @@ def test_ai_clarifies_dynamic_data_references_instead_of_inventing_mappings(monk
         member_context(), workspace_id=WORKSPACE_ID, prompt="Build a workflow", max_drafts=1, ai_disclosure_accepted=True
     ))
 
-    assert result["state"] == "needs_clarification"
-    assert "definition" not in result
-    assert "map data from an earlier step" in result["message"]
-    assert "auto_executed" in result and result["auto_executed"] is False
+    assert result["state"] == "ready"
+    assert result["definition"]["nodes"][1]["config"]["value"] == "{{input#/email}}"
+    assert result["auto_saved"] is False
+    assert result["auto_executed"] is False
+
+
+def test_ai_prompt_describes_the_bounded_input_mapping_syntax() -> None:
+    apps = [{
+        "provider": "slack",
+        "display_name": "Slack",
+        "connectable": True,
+        "workflow_ready": True,
+        "registered_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+        "runnable_operations": [{"type": "action.slack.send_message", "title": "Send message"}],
+        "integrations": [],
+    }]
+    prompt = ai_workflows._system_prompt(apps, catalog_available=True)
+
+    assert '"data_mapping_fields"' in prompt
+    assert "{{input#/json/pointer}}" in prompt
+    assert "immediately connected previous node's output" in prompt
+    assert "An object with one value property containing the configured value." in prompt
+    assert "do not assume an output path" in prompt
+    assert "general-purpose expressions" in prompt
 
 
 def test_ai_prompt_injection_cannot_expand_permissions_or_trigger_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:

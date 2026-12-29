@@ -215,11 +215,43 @@ function validateDataNode(node: WorkflowNode): string[] {
   return [];
 }
 
+const INPUT_MAPPING_TOKEN_PATTERN = /\{\{input#([^{}]{0,256})\}\}/g;
+const INPUT_MAPPING_INTENT_PATTERN = /\{\{\s*(?:input|nodes?|steps?)\b|\$\{|\$ref\b/i;
+const JSON_POINTER_PATTERN = /^(?:\/(?:[^~/{}]|~[01])*)*$/;
+
+function inspectInputMappings(value: unknown): { count: number; invalid: boolean } {
+  if (typeof value === "string") {
+    const matches = [...value.matchAll(INPUT_MAPPING_TOKEN_PATTERN)];
+    const invalidPointer = matches.some((match) => {
+      const pointer = match[1] ?? "";
+      return pointer.length > 256 || !JSON_POINTER_PATTERN.test(pointer) || pointer.split("/").length - 1 > 16;
+    });
+    return {
+      count: matches.length,
+      invalid: invalidPointer || INPUT_MAPPING_INTENT_PATTERN.test(value.replace(INPUT_MAPPING_TOKEN_PATTERN, "")),
+    };
+  }
+  if (Array.isArray(value)) {
+    const results = value.map(inspectInputMappings);
+    return { count: results.reduce((total, result) => total + result.count, 0), invalid: results.some((result) => result.invalid) };
+  }
+  if (value && typeof value === "object") {
+    const results = Object.values(value).map(inspectInputMappings);
+    return { count: results.reduce((total, result) => total + result.count, 0), invalid: results.some((result) => result.invalid) };
+  }
+  return { count: 0, invalid: false };
+}
+
+function isExactInputMapping(value: unknown): boolean {
+  return typeof value === "string" && /^\{\{input#[^{}]{0,256}\}\}$/.test(value);
+}
+
 function validateDefinition(
   definition: WorkflowDefinition,
   runnableNodeTypes: Set<string>,
   supportedTypes: Set<string>,
   providerNodeByType: Map<string, WorkflowNodeCatalogItem>,
+  nodeCapabilityByType: Map<string, WorkflowNodeCapability>,
   approvedHttpHosts: string[],
 ): ValidationResult {
   const { nodes, connections } = definition;
@@ -227,6 +259,7 @@ function validateDefinition(
   if (!nodes.length) return { errors: ["Add a manual trigger before running this workflow."], isValid: false };
 
   const nodeIds = new Set(nodes.map((node) => node.id));
+  const mappedFieldsByNode = new Map<string, Set<string>>();
   if (nodeIds.size !== nodes.length) errors.push("Every workflow node must have a unique ID.");
   const triggerNodes = nodes.filter((node) => node.type === "trigger.manual");
   if (triggerNodes.length !== 1) {
@@ -237,10 +270,22 @@ function validateDefinition(
   }
   for (const node of nodes) {
     errors.push(...validateDataNode(node));
+    const mappingFields = new Set(nodeCapabilityByType.get(node.type)?.data_mapping_fields ?? []);
+    const mappedFields = new Set<string>();
+    for (const [field, value] of Object.entries(node.config)) {
+      const mapping = inspectInputMappings(value);
+      if (mapping.invalid) errors.push(`${nodeLabel(node)} contains an invalid input mapping reference.`);
+      if (mapping.count) {
+        mappedFields.add(field);
+        if (!mappingFields.has(field)) errors.push(`${nodeLabel(node)} does not support mapped input in “${field}”.`);
+      }
+    }
+    mappedFieldsByNode.set(node.id, mappedFields);
+    const isMapped = (field: string) => mappedFields.has(field) && mappingFields.has(field);
     if (node.type === "ai.model") {
       if (typeof node.config.provider !== "string" || !["openai", "anthropic", "openrouter", "mistral", "deepseek", "glm"].includes(node.config.provider)) errors.push("Choose a supported AI provider.");
       if (typeof node.config.model !== "string" || !/^[A-Za-z0-9._:/-]{1,200}$/.test(node.config.model)) errors.push("Choose a model from the selected provider.");
-      if (typeof node.config.prompt !== "string" || !node.config.prompt.trim()) errors.push("Enter an AI prompt.");
+      if (!isMapped("prompt") && (typeof node.config.prompt !== "string" || !node.config.prompt.trim())) errors.push("Enter an AI prompt.");
       if (node.config.max_tokens !== undefined && (typeof node.config.max_tokens !== "number" || !Number.isInteger(node.config.max_tokens) || node.config.max_tokens < 1 || node.config.max_tokens > 8192)) errors.push("Choose an output limit from 1 to 8,192 tokens.");
       continue;
     }
@@ -251,17 +296,19 @@ function validateDefinition(
       if (typeof host !== "string" || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host) || !approvedHttpHosts.includes(host)) errors.push("Choose an exact hostname from the administrator-approved HTTP list.");
       if (method !== "GET" && method !== "POST") errors.push("Choose GET or POST.");
       if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || /[?#%\\\r\n\0]/.test(path) || path.split("/").some((part) => part === "." || part === "..")) errors.push("Enter a relative path without query, fragment, escape, or traversal segments.");
-      try {
-        const query: unknown = node.config.query_params_json ? JSON.parse(String(node.config.query_params_json)) : {};
-        if (!query || typeof query !== "object" || Array.isArray(query) || Object.keys(query).length > 30) errors.push("Enter query parameters as a JSON object with up to 30 fields.");
-      } catch {
-        errors.push("Enter query parameters as valid JSON.");
+      if (!isExactInputMapping(node.config.query_params_json)) {
+        try {
+          const query: unknown = node.config.query_params_json ? JSON.parse(String(node.config.query_params_json)) : {};
+          if (!query || typeof query !== "object" || Array.isArray(query) || Object.keys(query).length > 30) errors.push("Enter query parameters as a JSON object with up to 30 fields.");
+        } catch {
+          errors.push("Enter query parameters as valid JSON.");
+        }
       }
       const useInput = node.config.use_input_as_body === true;
       if (node.config.use_input_as_body !== undefined && typeof node.config.use_input_as_body !== "boolean") errors.push("Choose whether to use the connected input as the request body.");
       if (method === "GET" && (useInput || Boolean(String(node.config.body_json ?? "").trim()))) errors.push("GET requests cannot include a request body.");
       if (useInput && String(node.config.body_json ?? "").trim()) errors.push("Choose connected input or a fixed JSON body, not both.");
-      if (String(node.config.body_json ?? "").trim()) {
+      if (String(node.config.body_json ?? "").trim() && !isExactInputMapping(node.config.body_json)) {
         try { JSON.parse(String(node.config.body_json)); } catch { errors.push("Enter the request body as valid JSON."); }
       }
       if (useInput && !connections.some((connection) => connection.target === node.id)) errors.push("Connect a previous step to provide the HTTP request body.");
@@ -276,7 +323,7 @@ function validateDefinition(
     if (node.type === "action.google_sheets.append_row") {
       if (typeof node.config.spreadsheet_id !== "string" || !node.config.spreadsheet_id.trim()) errors.push("Enter a Google spreadsheet ID.");
       if (typeof node.config.range !== "string" || !node.config.range.trim()) errors.push("Enter a Google Sheets range.");
-      if (!Array.isArray(node.config.values) || !node.config.values.length) errors.push("Add at least one cell value for the new row.");
+      if (!isMapped("values") && (!Array.isArray(node.config.values) || !node.config.values.length)) errors.push("Add at least one cell value for the new row.");
     } else if (node.type === "action.google_sheets.read_rows") {
       if (typeof node.config.spreadsheet_id !== "string" || !node.config.spreadsheet_id.trim()) errors.push("Enter a Google spreadsheet ID.");
       if (typeof node.config.range !== "string" || !node.config.range.trim()) errors.push("Enter a Google Sheets range.");
@@ -285,48 +332,52 @@ function validateDefinition(
       if (typeof node.config.channel !== "string" || !/^[A-Z0-9]{2,80}$/.test(node.config.channel)) errors.push("Enter a Slack channel ID.");
       if (typeof node.config.text !== "string" || !node.config.text.trim()) errors.push("Enter a Slack message.");
     } else if (node.type === "action.gmail.send_email") {
-      if (typeof node.config.to !== "string" || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(node.config.to)) errors.push("Enter one valid recipient email address.");
-      if (typeof node.config.subject !== "string" || !node.config.subject.trim() || /[\r\n]/.test(node.config.subject)) errors.push("Enter an email subject without line breaks.");
-      if (typeof node.config.body !== "string" || !node.config.body.trim()) errors.push("Enter an email message body.");
+      if (!isMapped("to") && (typeof node.config.to !== "string" || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(node.config.to))) errors.push("Enter one valid recipient email address.");
+      if (!isMapped("subject") && (typeof node.config.subject !== "string" || !node.config.subject.trim() || /[\r\n]/.test(node.config.subject))) errors.push("Enter an email subject without line breaks.");
+      if (!isMapped("body") && (typeof node.config.body !== "string" || !node.config.body.trim())) errors.push("Enter an email message body.");
     } else if (node.type === "action.google_calendar.create_event") {
       const start = typeof node.config.start === "string" ? Date.parse(node.config.start) : Number.NaN;
       const end = typeof node.config.end === "string" ? Date.parse(node.config.end) : Number.NaN;
       if (typeof node.config.calendar_id !== "string" || !/^[A-Za-z0-9._%+-]{1,320}$/.test(node.config.calendar_id) || [".", ".."].includes(node.config.calendar_id)) errors.push("Enter a valid Google Calendar ID or use primary.");
-      if (typeof node.config.summary !== "string" || !node.config.summary.trim()) errors.push("Enter an event title.");
-      if (!Number.isFinite(start) || !/(Z|[+-]\d{2}:\d{2})$/.test(String(node.config.start))) errors.push("Choose a start time with a time zone.");
-      if (!Number.isFinite(end) || !/(Z|[+-]\d{2}:\d{2})$/.test(String(node.config.end))) errors.push("Choose an end time with a time zone.");
-      if (Number.isFinite(start) && Number.isFinite(end) && end <= start) errors.push("Event end must be after the start.");
+      if (!isMapped("summary") && (typeof node.config.summary !== "string" || !node.config.summary.trim())) errors.push("Enter an event title.");
+      if (!isMapped("start") && (!Number.isFinite(start) || !/(Z|[+-]\d{2}:\d{2})$/.test(String(node.config.start)))) errors.push("Choose a start time with a time zone.");
+      if (!isMapped("end") && (!Number.isFinite(end) || !/(Z|[+-]\d{2}:\d{2})$/.test(String(node.config.end)))) errors.push("Choose an end time with a time zone.");
+      if (!isMapped("start") && !isMapped("end") && Number.isFinite(start) && Number.isFinite(end) && end <= start) errors.push("Event end must be after the start.");
     } else if (node.type === "action.notion.create_page") {
       if (typeof node.config.parent_page_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(node.config.parent_page_id)) errors.push("Enter a Notion parent page ID.");
-      if (typeof node.config.title !== "string" || !node.config.title.trim()) errors.push("Enter a page title.");
-      if (node.config.content !== undefined && typeof node.config.content !== "string") errors.push("Enter valid page content.");
+      if (!isMapped("title") && (typeof node.config.title !== "string" || !node.config.title.trim())) errors.push("Enter a page title.");
+      if (!isMapped("content") && node.config.content !== undefined && typeof node.config.content !== "string") errors.push("Enter valid page content.");
     } else if (node.type === "action.airtable.create_record") {
       if (typeof node.config.base_id !== "string" || !/^app[A-Za-z0-9]{10,40}$/.test(node.config.base_id)) errors.push("Enter a valid Airtable base ID.");
       if (typeof node.config.table !== "string" || !node.config.table.trim() || /[\/\\\r\n\0]/.test(node.config.table)) errors.push("Enter a valid Airtable table name or ID.");
-      try {
-        const fields: unknown = JSON.parse(String(node.config.fields_json ?? ""));
-        if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.values(fields as Record<string, unknown>).length === 0 || Object.values(fields as Record<string, unknown>).some((value) => value !== null && typeof value === "object")) errors.push("Enter Airtable fields as a non-empty JSON object of scalar values.");
-      } catch {
-        errors.push("Enter Airtable fields as valid JSON.");
+      if (!isMapped("fields_json")) {
+        try {
+          const fields: unknown = JSON.parse(String(node.config.fields_json ?? ""));
+          if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.values(fields as Record<string, unknown>).length === 0 || Object.values(fields as Record<string, unknown>).some((value) => value !== null && typeof value === "object")) errors.push("Enter Airtable fields as a non-empty JSON object of scalar values.");
+        } catch {
+          errors.push("Enter Airtable fields as valid JSON.");
+        }
       }
     } else if (node.type === "action.telegram.send_message") {
       if (typeof node.config.chat_id !== "string" || !/^(?:-?\d{1,20}|@[A-Za-z0-9_]{5,32})$/.test(node.config.chat_id)) errors.push("Enter a Telegram chat ID or channel username.");
-      if (typeof node.config.text !== "string" || !node.config.text.trim()) errors.push("Enter a Telegram message.");
+      if (!isMapped("text") && (typeof node.config.text !== "string" || !node.config.text.trim())) errors.push("Enter a Telegram message.");
     } else if (node.type === "action.discord.send_message") {
       if (typeof node.config.channel_id !== "string" || !/^\d{17,20}$/.test(node.config.channel_id)) errors.push("Enter a Discord channel ID.");
-      if (typeof node.config.content !== "string" || !node.config.content.trim()) errors.push("Enter a Discord message.");
+      if (!isMapped("content") && (typeof node.config.content !== "string" || !node.config.content.trim())) errors.push("Enter a Discord message.");
     } else if (node.type === "action.stripe.create_customer") {
-      if (typeof node.config.email !== "string" || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(node.config.email)) errors.push("Enter a valid customer email address.");
+      if (!isMapped("email") && (typeof node.config.email !== "string" || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(node.config.email))) errors.push("Enter a valid customer email address.");
     } else if (node.type === "action.stripe.create_payment_link") {
       if (typeof node.config.price_id !== "string" || !/^price_[A-Za-z0-9]{6,100}$/.test(node.config.price_id)) errors.push("Enter a valid price ID.");
-      if (typeof node.config.quantity !== "number" || !Number.isInteger(node.config.quantity) || node.config.quantity < 1 || node.config.quantity > 100) errors.push("Enter a quantity from 1 to 100.");
+      if (!isMapped("quantity") && (typeof node.config.quantity !== "number" || !Number.isInteger(node.config.quantity) || node.config.quantity < 1 || node.config.quantity > 100)) errors.push("Enter a quantity from 1 to 100.");
     } else if (node.type === "action.supabase.insert_row") {
       if (typeof node.config.table !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(node.config.table)) errors.push("Enter a valid Supabase table name.");
-      try {
-        const values: unknown = JSON.parse(String(node.config.values_json ?? ""));
-        if (!values || typeof values !== "object" || Array.isArray(values) || Object.keys(values).length === 0 || Object.values(values as Record<string, unknown>).some((value) => value !== null && typeof value === "object")) errors.push("Enter a non-empty JSON object of scalar row values.");
-      } catch {
-        errors.push("Enter row values as valid JSON.");
+      if (!isMapped("values_json")) {
+        try {
+          const values: unknown = JSON.parse(String(node.config.values_json ?? ""));
+          if (!values || typeof values !== "object" || Array.isArray(values) || Object.keys(values).length === 0 || Object.values(values as Record<string, unknown>).some((value) => value !== null && typeof value === "object")) errors.push("Enter a non-empty JSON object of scalar row values.");
+        } catch {
+          errors.push("Enter row values as valid JSON.");
+        }
       }
     } else if (node.type === "action.supabase.read_rows") {
       if (typeof node.config.table !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(node.config.table)) errors.push("Enter a valid Supabase table name.");
@@ -336,11 +387,11 @@ function validateDefinition(
       const filterColumn = String(node.config.filter_column ?? "");
       const filterOperator = String(node.config.filter_operator ?? "");
       const filterValue = String(node.config.filter_value ?? "");
-      if ([filterColumn, filterOperator, filterValue].some(Boolean)) {
+      if ([filterColumn, filterOperator, filterValue].some(Boolean) || isMapped("filter_value")) {
         if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(filterColumn)) errors.push("Enter a valid filter column.");
         if (!["eq", "neq", "gt", "gte", "lt", "lte", "is"].includes(filterOperator)) errors.push("Choose a supported filter operator.");
-        if (!/^[A-Za-z0-9_@.-]{1,200}$/.test(filterValue)) errors.push("Enter a simple filter value.");
-        if (filterOperator === "is" && !["true", "false", "null"].includes(filterValue)) errors.push("The is filter accepts true, false, or null.");
+        if (!isMapped("filter_value") && !/^[A-Za-z0-9_@.-]{1,200}$/.test(filterValue)) errors.push("Enter a simple filter value.");
+        if (!isMapped("filter_value") && filterOperator === "is" && !["true", "false", "null"].includes(filterValue)) errors.push("The is filter accepts true, false, or null.");
       }
     }
   }
@@ -365,6 +416,12 @@ function validateDefinition(
     seenConnections.add(key);
     outgoing.get(connection.source)?.push(connection.target);
     incomingCount.set(connection.target, (incomingCount.get(connection.target) ?? 0) + 1);
+  }
+
+  for (const node of nodes) {
+    if (mappedFieldsByNode.get(node.id)?.size && incomingCount.get(node.id) !== 1) {
+      errors.push(`${nodeLabel(node)} needs exactly one connected previous step to use input mappings.`);
+    }
   }
 
   if (triggerNodes.length === 1 && (incomingCount.get(triggerNodes[0].id) ?? 0) > 0) {
@@ -453,6 +510,8 @@ export default function WorkflowEditorPage() {
   const [adding, setAdding] = useState(false);
   const [runConnectionWarning, setRunConnectionWarning] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [mappingTargetField, setMappingTargetField] = useState("");
+  const [mappingPointer, setMappingPointer] = useState("/email");
   const [appSetupByNodeId, setAppSetupByNodeId] = useState<Record<string, string>>({});
   const [connectionSourceId, setConnectionSourceId] = useState<string | null>(null);
   const [pendingAddSourceId, setPendingAddSourceId] = useState<string | null>(null);
@@ -674,8 +733,9 @@ export default function WorkflowEditorPage() {
   const catalogNodes = useMemo(() => buildWorkflowCatalog(providerCatalog, nodeCapabilities), [providerCatalog, nodeCapabilities]);
   const catalogNodeByType = useMemo(() => new Map(catalogNodes.map((node) => [node.type, node])), [catalogNodes]);
   const providerNodeByType = useMemo(() => new Map(catalogNodes.filter((node) => node.provider && node.type.startsWith("action.")).map((node) => [node.type, node])), [catalogNodes]);
+  const nodeCapabilityByType = useMemo(() => new Map(nodeCapabilities.map((capability) => [capability.type, capability])), [nodeCapabilities]);
   const supportedNodeTypes = useMemo(() => new Set([...coreNodeTypes, ...runnableNodeTypes]), [runnableNodeTypes]);
-  const validation = useMemo(() => validateDefinition(definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType, approvedHttpHosts), [definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType, approvedHttpHosts]);
+  const validation = useMemo(() => validateDefinition(definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType, nodeCapabilityByType, approvedHttpHosts), [definition, runnableNodeTypes, supportedNodeTypes, providerNodeByType, nodeCapabilityByType, approvedHttpHosts]);
   const selectedAIProvider = selectedNode?.type === "ai.model" ? String(selectedNode.config.provider ?? "") : "";
   const aiProviderStatusLoaded = aiProviderStatusWorkspaceId === workflow?.workspace_id;
   const workspaceAIProviderStatus = useMemo(() => aiProviderStatusLoaded ? aiProviderStatus : [], [aiProviderStatusLoaded, aiProviderStatus]);
@@ -708,6 +768,14 @@ export default function WorkflowEditorPage() {
     JSON.stringify(normalizeWorkflowDefinition(workflow.current_version?.definition)) !== JSON.stringify(definition)
   );
   const selectedDescriptor = selectedNode ? catalogNodeByType.get(selectedNode.type) : undefined;
+  const selectedCapability = selectedNode ? nodeCapabilityByType.get(selectedNode.type) : undefined;
+  const selectedMappingFields = selectedCapability?.data_mapping_fields ?? [];
+  const selectedMappingField = selectedMappingFields.includes(mappingTargetField) ? mappingTargetField : selectedMappingFields[0] ?? "";
+  const selectedInputConnections = selectedNode ? definition.connections.filter((connection) => connection.target === selectedNode.id) : [];
+  const selectedInputSource = selectedInputConnections.length === 1 ? nodesById.get(selectedInputConnections[0].source) : undefined;
+  const selectedInputSourceCapability = selectedInputSource ? nodeCapabilityByType.get(selectedInputSource.type) : undefined;
+  const mappingPointerValid = mappingPointer.length <= 256 && JSON_POINTER_PATTERN.test(mappingPointer) && mappingPointer.split("/").length - 1 <= 16;
+  const mappingReference = `{{input#${mappingPointer}}}`;
   const selectedProvider = selectedNode ? providerNodeByType.get(selectedNode.type) : undefined;
   const selectedNangoProvider = selectedDescriptor?.provider
     ? providerCatalog.find((provider) => provider.provider === selectedDescriptor.provider)
@@ -1345,6 +1413,20 @@ export default function WorkflowEditorPage() {
             <label className="node-field">Current field<input aria-label="Current field name" value={String(selectedNode.config.source_field ?? "")} onChange={(event) => updateSelectedNode("source_field", event.target.value)} /></label>
             <label className="node-field">New field<input aria-label="New field name" value={String(selectedNode.config.target_field ?? "")} onChange={(event) => updateSelectedNode("target_field", event.target.value)} /></label>
           </>}
+          {selectedMappingFields.length > 0 && <section className="node-mapping-panel" aria-label="Previous step input mapping">
+            <h3>Map previous step data</h3>
+            <p>Use one explicit JSON Pointer reference to put data from the directly connected previous step into a supported setting. References resolve only when the workflow runs; arbitrary expressions and code are not supported.</p>
+            {selectedInputSource
+              ? <><p className="node-mapping-source">Connected source: <strong>{nodeLabel(selectedInputSource)}</strong></p><p className="node-mapping-source">Previous output: {selectedInputSourceCapability?.output_data_description ?? "Output fields depend on the connected provider; do not assume a field path."}</p></>
+              : <p className="node-mapping-source">Connect exactly one previous step before applying a mapping.</p>}
+            <label className="node-field">Target setting<select aria-label="Mapped target setting" value={selectedMappingField} onChange={(event) => setMappingTargetField(event.target.value)}>
+              {selectedMappingFields.map((field) => <option key={field} value={field}>{field}</option>)}
+            </select></label>
+            <label className="node-field">JSON Pointer path<input aria-label="Mapped JSON Pointer path" maxLength={256} value={mappingPointer} onChange={(event) => setMappingPointer(event.target.value)} placeholder="/email or /items/0/id" /></label>
+            <p className="node-mapping-help">Examples: <code>/email</code> or <code>/items/0/id</code>. Leave the path empty to pass the entire JSON value. Use <code>~1</code> for a slash inside a key and <code>~0</code> for a tilde.</p>
+            <code className="node-mapping-reference">{mappingReference}</code>
+            <button className="button button-secondary button-compact" type="button" onClick={() => { updateSelectedNode(selectedMappingField, mappingReference); setError(""); setNotice(`Mapped ${selectedMappingField} from the connected previous step.`); }} disabled={!selectedInputSource || selectedInputConnections.length !== 1 || !selectedMappingField || !mappingPointerValid}>Use this reference</button>
+          </section>}
           {selectedDescriptor?.provider && <section className={`node-app-connect-note ${nodeHasConnection(selectedNode, selectedDescriptor, connections) ? "is-configured" : "needs-connection"}`} aria-label="App connection">
             <div className="node-app-connect-heading"><strong>{nodeHasConnection(selectedNode, selectedDescriptor, connections) ? "Configured" : "Needs connection"}</strong><span>{selectedNangoProvider?.display_name ?? selectedDescriptor.title}</span></div>
             <p>A secure authorization window opens, then you’ll return to this canvas.</p>
@@ -1367,7 +1449,11 @@ export default function WorkflowEditorPage() {
             {selectedNode.type === "action.google_sheets.append_row" && <>
               <label className="node-field">Spreadsheet ID<input aria-label="Spreadsheet ID" value={String(selectedNode.config.spreadsheet_id ?? "")} onChange={(event) => updateSelectedNode("spreadsheet_id", event.target.value)} placeholder="Spreadsheet ID from its URL" /></label>
               <label className="node-field">Cell range<input aria-label="Cell range" value={String(selectedNode.config.range ?? "")} onChange={(event) => updateSelectedNode("range", event.target.value)} placeholder="Sheet1!A1" /></label>
-              <label className="node-field">Row values<textarea aria-label="Row values" value={Array.isArray(selectedNode.config.values) ? selectedNode.config.values.map((value) => String(value ?? "")).join("\n") : ""} onChange={(event) => updateSelectedNode("values", event.target.value.split(/\r?\n/))} placeholder="One cell value per line" rows={4} /></label>
+              <label className="node-field">Row values<textarea aria-label="Row values" value={Array.isArray(selectedNode.config.values) ? selectedNode.config.values.map((value) => String(value ?? "")).join("\n") : String(selectedNode.config.values ?? "")} onChange={(event) => {
+                const nextValue = event.target.value;
+                const mapping = inspectInputMappings(nextValue);
+                updateSelectedNode("values", mapping.count || mapping.invalid ? nextValue : nextValue.split(/\r?\n/));
+              }} placeholder="One cell value per line" rows={4} /></label>
             </>}
             {selectedNode.type === "action.google_sheets.read_rows" && <>
               <label className="node-field">Spreadsheet ID<input aria-label="Spreadsheet ID" value={String(selectedNode.config.spreadsheet_id ?? "")} onChange={(event) => updateSelectedNode("spreadsheet_id", event.target.value)} placeholder="Spreadsheet ID from its URL" /></label>
@@ -1390,8 +1476,8 @@ export default function WorkflowEditorPage() {
             {selectedNode.type === "action.google_calendar.create_event" && <>
               <label className="node-field">Calendar ID<input aria-label="Calendar ID" maxLength={320} value={String(selectedNode.config.calendar_id ?? "primary")} onChange={(event) => updateSelectedNode("calendar_id", event.target.value)} placeholder="primary" /></label>
               <label className="node-field">Event title<input aria-label="Event title" maxLength={1024} value={String(selectedNode.config.summary ?? "")} onChange={(event) => updateSelectedNode("summary", event.target.value)} placeholder="Event title" /></label>
-              <label className="node-field">Starts<input aria-label="Event start" type="datetime-local" value={localDateTimeInput(selectedNode.config.start)} onChange={(event) => updateSelectedNode("start", isoDateTimeValue(event.target.value))} /></label>
-              <label className="node-field">Ends<input aria-label="Event end" type="datetime-local" value={localDateTimeInput(selectedNode.config.end)} onChange={(event) => updateSelectedNode("end", isoDateTimeValue(event.target.value))} /></label>
+              <label className="node-field">Starts<input aria-label="Event start" type={inspectInputMappings(selectedNode.config.start).count ? "text" : "datetime-local"} value={inspectInputMappings(selectedNode.config.start).count ? String(selectedNode.config.start ?? "") : localDateTimeInput(selectedNode.config.start)} onChange={(event) => updateSelectedNode("start", inspectInputMappings(selectedNode.config.start).count ? event.target.value : isoDateTimeValue(event.target.value))} /></label>
+              <label className="node-field">Ends<input aria-label="Event end" type={inspectInputMappings(selectedNode.config.end).count ? "text" : "datetime-local"} value={inspectInputMappings(selectedNode.config.end).count ? String(selectedNode.config.end ?? "") : localDateTimeInput(selectedNode.config.end)} onChange={(event) => updateSelectedNode("end", inspectInputMappings(selectedNode.config.end).count ? event.target.value : isoDateTimeValue(event.target.value))} /></label>
               <p className="muted-copy">Times use your browser’s local time and are saved with an explicit time zone.</p>
               <label className="node-field">Description<textarea aria-label="Event description" maxLength={8000} value={String(selectedNode.config.description ?? "")} onChange={(event) => updateSelectedNode("description", event.target.value)} placeholder="Optional event details" rows={4} /></label>
             </>}
@@ -1422,7 +1508,10 @@ export default function WorkflowEditorPage() {
             </>}
             {selectedNode.type === "action.stripe.create_payment_link" && <>
               <label className="node-field">Price ID<input aria-label="Stripe price ID" maxLength={100} value={String(selectedNode.config.price_id ?? "")} onChange={(event) => updateSelectedNode("price_id", event.target.value)} placeholder="price_…" /></label>
-              <label className="node-field">Quantity<input aria-label="Payment link quantity" type="number" min={1} max={100} step={1} value={Number(selectedNode.config.quantity ?? 1)} onChange={(event) => updateSelectedNode("quantity", Number(event.target.value))} /></label>
+              <label className="node-field">Quantity<input aria-label="Payment link quantity" type={inspectInputMappings(selectedNode.config.quantity).count ? "text" : "number"} min={1} max={100} step={1} value={String(selectedNode.config.quantity ?? 1)} onChange={(event) => {
+                const nextValue = event.target.value;
+                updateSelectedNode("quantity", inspectInputMappings(nextValue).count ? nextValue : Number(nextValue));
+              }} /></label>
               <p className="muted-copy">This creates a payment link in the connected account; it does not charge a customer.</p>
             </>}
             {selectedNode.type === "action.supabase.insert_row" && <>

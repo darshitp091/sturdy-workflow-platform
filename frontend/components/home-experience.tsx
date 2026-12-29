@@ -479,8 +479,8 @@ function PlatformStory() {
           </article>
         </div>
         <aside className="platform-preview-note">
-          <div><span>Preview status</span><p>Live provider connections and production execution are still being completed.</p></div>
-          <Link href="/security">See the current security scope <span aria-hidden="true">↗</span></Link>
+          <div><span>Action availability</span><p>Available steps depend on backend settings and connected accounts. The workflow editor shows which actions are ready for your workspace.</p></div>
+          <Link href="/product">See what Sturdy supports <span aria-hidden="true">↗</span></Link>
         </aside>
       </div>
     </section>
@@ -518,7 +518,7 @@ export function HomeExperience() {
           <PublicAccountActions className="meadow-auth" primaryClass="meadow-start" />
         </header>
         <div className="meadow-copy">
-          <p className="meadow-badge"><span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 8 8-4 8 4-8 4-8-4Z" /><path d="m4 12 8 4 8-4M4 16l8 4 8-4" /></svg></span> Workflow builder · Run history</p>
+          <p className="meadow-badge"><span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 8 8-4 8 4-8 4-8-4Z" /><path d="m4 12 8 4 8-4M4 16l8 4 8-4" /></svg></span> Sturdy · Workflow automation</p>
           <h1>Make work flow.<br />See every step.</h1>
           <p>Design the handoff, follow each run, and keep workflow changes connected to the work they shape.</p>
           <div className="meadow-actions"><Link className="meadow-primary" href="/signup">Build your first workflow</Link><a className="meadow-tour" href="#workflow-demo"><span>▷</span> Explore the workflow</a></div>

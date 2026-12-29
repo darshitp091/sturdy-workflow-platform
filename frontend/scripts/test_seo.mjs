@@ -10,8 +10,11 @@ const readFrontend = (path) => readFile(join(frontendRoot, path), "utf8");
 test("SEO config lists only published canonical public routes", async () => {
   const config = JSON.parse(await readFrontend("lib/seo-config.json"));
   assert.equal(config.origin, "https://www.usesturdy.online");
+  assert.equal(config.name, "Sturdy");
+  assert.match(config.description, /Sturdy is a workflow automation platform/);
   assert.deepEqual(config.indexablePaths, [
     "/",
+    "/about",
     "/product",
     "/pricing",
     "/security",
@@ -76,6 +79,10 @@ test("llms.txt gives factual product, AI, pricing, trial, and policy information
     "$470.40 billed annually",
     "$1,238.40 billed annually",
     "one seven-day trial",
+    "The product and website name is **Sturdy**",
+    "https://www.usesturdy.online/about",
+    "Supabase REST insert/bounded read",
+    "does not read connected app records",
     "https://www.usesturdy.online/terms",
     "https://www.usesturdy.online/privacy",
     "https://www.usesturdy.online/refunds",
@@ -85,13 +92,21 @@ test("llms.txt gives factual product, AI, pricing, trial, and policy information
 });
 
 test("product page exposes direct answers and site schema stays factual", async () => {
-  const [product, layout] = await Promise.all([
+  const [about, footer, product, layout] = await Promise.all([
+    readFrontend("app/about/page.tsx"),
+    readFrontend("components/site-chrome.tsx"),
     readFrontend("app/product/page.tsx"),
     readFrontend("app/layout.tsx"),
   ]);
 
+  assert.ok(about.includes("About Sturdy"));
+  assert.ok(footer.includes('href="/about">About Sturdy</Link>'));
+  assert.ok(!footer.includes("Coming soon"));
   assert.ok(product.includes("Can every app in the catalog run in a workflow?"));
+  assert.ok(product.includes("Which workflow actions does Sturdy support?"));
+  assert.ok(product.includes("Can a workflow use data from an earlier step?"));
   assert.ok(product.includes("Does the AI workflow builder run the workflow it creates?"));
+  assert.ok(product.includes("Who can manage AI provider keys?"));
   assert.ok(layout.includes('"@type": "WebSite"'));
   assert.ok(layout.includes('type="application/ld+json"'));
   assert.ok(!layout.includes("SoftwareApplication"));

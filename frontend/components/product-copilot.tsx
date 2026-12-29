@@ -9,6 +9,7 @@ import { apiRequest, type ProductCopilotResponse, type ProductCopilotStatus, typ
 import { SUPPORT_PREFILL_EVENT, SUPPORT_PREFILL_STORAGE_KEY } from "@/lib/support-prefill";
 
 const allowedRoutes: Record<string, { path: string; label: string; requiresAuth: boolean }> = {
+  about: { path: "/about", label: "About Sturdy", requiresAuth: false },
   product: { path: "/product", label: "Product", requiresAuth: false },
   pricing: { path: "/pricing", label: "Pricing", requiresAuth: false },
   security: { path: "/security", label: "Security", requiresAuth: false },

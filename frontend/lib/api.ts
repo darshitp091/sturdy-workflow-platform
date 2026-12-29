@@ -68,6 +68,9 @@ export type WorkflowNodeCapability = {
   required_fields: string[];
   connection_required: boolean;
   ai_config_fields: string[];
+  data_mapping_fields: string[];
+  supports_dynamic_data_mapping: boolean;
+  output_data_description: string;
   config_schema: Record<string, { type: string; required: boolean; max_length?: number; max_items?: number }>;
   connectable: boolean;
   workflow_ready: boolean;

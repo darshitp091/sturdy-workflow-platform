@@ -5,8 +5,8 @@ import { WorkflowPreview } from "@/components/workflow-preview";
 import { publicPageMetadata } from "@/lib/seo";
 
 export const metadata = publicPageMetadata(
-  "Workflow automation product",
-  "See how Sturdy helps teams design visual automations, inspect workflow runs step by step, and keep changes traceable.",
+  "Visual workflows and AI-assisted automation",
+  "See how Sturdy drafts supported workflows, identifies runnable connected-app actions, and keeps execution details traceable.",
   "/product",
 );
 
@@ -26,12 +26,24 @@ const productAnswers = [
     answer: "No. The catalog can include apps that are connectable or in preview. Only actions marked runnable in the product are available to execute; a catalog listing alone is not a promise of executable support.",
   },
   {
+    question: "Which workflow actions does Sturdy support?",
+    answer: "The current action contracts include Gmail send email; Google Sheets append and read rows; Slack send message; Google Calendar create event; Notion create page; Airtable create record; Telegram and Discord send messages; Stripe create customer or payment link; and Supabase REST insert or bounded read. Generic HTTP is limited to administrator-approved HTTPS hosts and GET or POST. Actual availability depends on backend configuration, provider setup, and workspace connections; the editor shows each action’s status.",
+  },
+  {
+    question: "Can a workflow use data from an earlier step?",
+    answer: "Yes, on settings that the editor marks as supporting data mapping. Use an explicit JSON Pointer to read from the directly connected previous step’s output; there is no general expression language or arbitrary code. If a referenced output field is missing, that step fails safely. The AI builder asks for clarification rather than inventing an unknown output field.",
+  },
+  {
     question: "Does the AI workflow builder run the workflow it creates?",
     answer: "No. The builder produces a draft for supported operations. A user must review it and take separate actions to save and run a workflow.",
   },
   {
     question: "How are AI workflow nodes different from the AI builder?",
-    answer: "The Sturdy-hosted builder uses a monthly plan allowance. AI nodes inside workflows use an organization-managed key for the provider selected by the customer, and that provider may charge the organization directly.",
+    answer: "The Sturdy-hosted builder uses a monthly plan allowance and receives your written request plus the supported-node and workspace connection-status context; it does not read connected app records. AI nodes inside workflows use an organization-managed key for the provider selected by the customer, and that provider may charge the organization directly.",
+  },
+  {
+    question: "Who can manage AI provider keys?",
+    answer: "Organization owners and admins can add or remove provider keys in Sturdy settings. Keys are encrypted by the backend and are not stored in workflow definitions; the selected AI provider receives the configured prompt and connected workflow input when that node runs.",
   },
 ];
 
@@ -42,7 +54,7 @@ export default function ProductPage() {
       <section className="info-hero content-width product-hero">
         <p className="section-label">A clearer way to automate</p>
         <h1>One flow, from the first trigger to the final step.</h1>
-        <p>Design the handoff, follow each run, and keep the version behind it close at hand.</p>
+        <p>Sturdy is a workflow automation platform for teams: design the handoff, review each run, and keep the workflow version behind it close at hand.</p>
       </section>
       <section className="product-demo content-width" aria-label="Example workflow and execution trace">
         <WorkflowPreview />

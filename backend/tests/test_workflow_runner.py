@@ -1,5 +1,8 @@
+import json
+
 import pytest
 
+from worker import runner
 from worker.runner import run_workflow
 
 
@@ -156,3 +159,128 @@ def test_sort_rejects_mixed_value_types_and_rename_never_overwrites() -> None:
     assert "same data type" in mixed_sort["steps"][0]["error"]["message"].lower()
     assert overwrite["status"] == "failed"
     assert "overwrite" in overwrite["steps"][0]["error"]["message"].lower()
+
+
+def test_workflow_resolves_input_references_in_text_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_proxy(node_id: str, node_type: str, config: dict[str, object], input_data: object = None) -> dict[str, bool]:
+        calls.append(config)
+        return {"ok": True}
+
+    monkeypatch.setattr(runner, "_call_egress_proxy", fake_proxy)
+    result = run_workflow(
+        {
+            "nodes": [
+                {"id": "start", "type": "trigger.manual", "config": {}},
+                {"id": "set", "type": "action.set", "config": {"value": "Ada"}},
+                {"id": "slack", "type": "action.slack.send_message", "config": {
+                    "connection_record_id": "00000000-0000-0000-0000-000000000001",
+                    "channel": "C0123456789",
+                    "text": "Hello {{input#/value}}",
+                }},
+            ],
+            "connections": [
+                {"source": "start", "target": "set"},
+                {"source": "set", "target": "slack"},
+            ],
+        },
+        {},
+    )
+
+    assert result["status"] == "succeeded"
+    assert calls[0]["text"] == "Hello Ada"
+
+
+def test_workflow_resolves_input_reference_to_a_typed_array(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_proxy(node_id: str, node_type: str, config: dict[str, object], input_data: object = None) -> dict[str, bool]:
+        calls.append(config)
+        return {"ok": True}
+
+    monkeypatch.setattr(runner, "_call_egress_proxy", fake_proxy)
+    result = run_workflow(
+        {
+            "nodes": [
+                {"id": "start", "type": "trigger.manual", "config": {}},
+                {"id": "append", "type": "action.google_sheets.append_row", "config": {
+                    "connection_record_id": "00000000-0000-0000-0000-000000000001",
+                    "spreadsheet_id": "spreadsheet_123",
+                    "range": "Sheet1!A1",
+                    "values": "{{input#/row}}",
+                }},
+            ],
+            "connections": [{"source": "start", "target": "append"}],
+        },
+        {"row": ["Ada", 1]},
+    )
+
+    assert result["status"] == "succeeded"
+    assert calls[0]["values"] == ["Ada", 1]
+
+
+def test_workflow_fails_closed_when_an_input_reference_path_is_missing() -> None:
+    result = run_workflow(
+        {
+            "nodes": [
+                {"id": "start", "type": "trigger.manual", "config": {}},
+                {"id": "set", "type": "action.set", "config": {"value": "{{input#/missing}}"}},
+            ],
+            "connections": [{"source": "start", "target": "set"}],
+        },
+        {"name": "Ada"},
+    )
+
+    assert result["status"] == "failed"
+    assert "input field" in result["steps"][-1]["error"]["message"].lower()
+
+
+def test_workflow_resolves_json_input_references_as_typed_values() -> None:
+    resolved = runner.resolve_node_input_mappings(
+        "action.airtable.create_record",
+        {"fields_json": '{"Name":"{{input#/profile/name}}","Score":"{{input#/score}}"}'},
+        {"profile": {"name": "Ada"}, "score": 7},
+    )
+
+    assert json.loads(resolved["fields_json"]) == {"Name": "Ada", "Score": 7}
+    with pytest.raises(ValueError, match="previous step output"):
+        runner.resolve_node_input_mappings("action.set", {"value": "{{input#/values/01}}"}, {"values": ["Ada"]})
+
+
+def test_single_step_replay_resolves_input_references_from_recorded_input() -> None:
+    result = run_workflow(
+        {
+            "nodes": [{"id": "step-a", "type": "action.set", "config": {"value": "{{input#/lead/name}}"}}],
+            "connections": [],
+        },
+        {},
+        {"node_id": "step-a", "input": {"lead": {"name": "Ada"}}},
+    )
+
+    assert result["status"] == "succeeded"
+    assert result["steps"][0]["output"] == {"value": "Ada"}
+
+
+def test_mapped_http_body_still_obeys_json_secret_and_host_validation() -> None:
+    config = {
+        "host": "api.example.com",
+        "method": "POST",
+        "path": "/v1/items",
+        "query_params_json": "{}",
+        "body_json": "{{input#/payload}}",
+        "accept": "application/json",
+        "use_input_as_body": False,
+    }
+    runner.validate_node_config("action.http", config, require_required=True)
+    resolved = runner.resolve_node_input_mappings("action.http", config, {"payload": {"name": "Ada"}})
+
+    validated = runner.validate_http_request_config(resolved, allowed_hosts=["api.example.com"])
+    assert validated["body"] == {"name": "Ada"}
+    with pytest.raises(ValueError, match="credentials"):
+        runner.validate_http_request_config(
+            runner.resolve_node_input_mappings("action.http", config, {"payload": {"api_key": "not-logged"}}),
+            allowed_hosts=["api.example.com"],
+        )
+    with pytest.raises(ValueError, match="allowlist"):
+        runner.validate_http_request_config(resolved, allowed_hosts=["other.example.com"])

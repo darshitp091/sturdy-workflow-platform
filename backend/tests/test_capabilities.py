@@ -34,6 +34,11 @@ def test_capability_manifest_distinguishes_live_needs_connection_and_unavailable
     assert by_type["action.slack.send_message"]["provider"] == "slack"
     assert by_type["action.slack.send_message"]["required_fields"] == ["channel", "text"]
     assert by_type["action.slack.send_message"]["connection_required"] is True
+    assert by_type["action.slack.send_message"]["data_mapping_fields"] == ["text"]
+    assert by_type["action.slack.send_message"]["supports_dynamic_data_mapping"] is True
+    assert by_type["trigger.manual"]["supports_dynamic_data_mapping"] is False
+    assert by_type["action.set"]["output_data_description"] == "An object with one value property containing the configured value."
+    assert "do not assume an output path" in by_type["action.slack.send_message"]["output_data_description"]
     assert "credentials" not in str(manifest)
     assert "private-account-id" not in str(manifest)
 
@@ -100,6 +105,31 @@ def test_workflow_definition_rejects_unknown_nodes_and_uncontracted_config() -> 
             "nodes": [_node("action.set", {"value": "ok", "mystery": True})],
             "connections": [],
         })
+
+
+def test_workflow_mapping_requires_a_connected_input_and_valid_json_pointer() -> None:
+    disconnected = _node("action.set", {"value": "{{input#/name}}"})
+    with pytest.raises(ValueError, match="connected previous step"):
+        validate_workflow_graph([disconnected], [])
+
+    trigger = _node("trigger.manual")
+    malformed = _node("action.set", {"value": "{{input#/name~2value}}"})
+    with pytest.raises(ValueError, match="mapping reference"):
+        validate_workflow_graph(
+            [trigger, malformed],
+            [{"source": trigger["id"], "target": malformed["id"]}],
+        )
+
+
+def test_workflow_mapping_rejects_non_allowlisted_target_fields() -> None:
+    trigger = _node("trigger.manual")
+    http = _node("action.http", {"host": "{{input#/host}}", "method": "GET", "path": "/items"})
+
+    with pytest.raises(ValueError, match="does not support mapped input"):
+        validate_workflow_graph(
+            [trigger, http],
+            [{"source": trigger["id"], "target": http["id"]}],
+        )
 
 
 def test_workflow_definition_rejects_bad_ports_duplicate_edges_cycles_and_unsupported_fan_in() -> None:

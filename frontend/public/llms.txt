@@ -1,18 +1,28 @@
 # Sturdy
 
-> Sturdy is a workflow automation platform for teams to design workflows, inspect execution history, and keep workflow changes traceable.
+> Sturdy is a workflow automation platform for teams to design visual workflows, create reviewable AI-assisted drafts for supported actions, inspect execution history, and keep workflow changes traceable.
+
+## Brand and website
+
+- The product and website name is **Sturdy**. Its canonical website is https://www.usesturdy.online/; the hostname is not the product name.
+- Read [About Sturdy](https://www.usesturdy.online/about) and the [product overview](https://www.usesturdy.online/product) for factual product information.
 
 ## Product
 
 - Sturdy provides a visual workflow canvas, version history, execution history, and step-level replay.
 - The workflow builder can turn a plain-language request into a reviewable draft for supported operations. Drafts are not saved or executed automatically.
 - The integration catalog can include apps that are connection-only or in preview. Only actions marked runnable in the product should be described as currently executable.
+- Current provider action contracts include Gmail send email; Google Sheets append/read rows; Slack send message; Google Calendar create event; Notion create page; Airtable create record; Telegram and Discord send messages; Stripe create customer/payment link; and Supabase REST insert/bounded read. Their availability depends on backend configuration and a workspace connection.
+- Supported action fields can use an explicit JSON Pointer reference such as `{{input#/email}}` to read from the directly connected previous step's output. Only allowlisted fields accept mappings; missing paths fail that step, and arbitrary expressions/code are not supported.
+- The generic HTTP node is limited to administrator-approved HTTPS hosts and GET/POST. Native PostgreSQL, arbitrary HTTP destinations, schedules, webhook triggers, branching, and loops are not currently supported.
 - See the [product overview](https://www.usesturdy.online/product) and [security page](https://www.usesturdy.online/security) for product details and current limitations.
 
 ## AI features
 
 - The Sturdy-hosted workflow builder uses a provider configured by Sturdy and has plan-based monthly prompt allowances: 1,000 for Standard and 5,000 for Pro.
+- The builder receives the written request, supported node/action definitions, and workspace connection status; it does not read connected app records. It returns a reviewable draft and does not connect accounts, save, or run it automatically.
 - Workflow AI nodes use an organization-managed key for the selected provider. Supported providers are OpenAI, Anthropic, OpenRouter, Mistral, DeepSeek, and GLM (Zhipu AI); the provider may charge the organization directly.
+- AI provider credentials are encrypted by the backend and managed by organization owners/admins. They must not be included in workflow definitions.
 - AI output can be inaccurate and should be reviewed. See the [AI use and copyright notice](https://www.usesturdy.online/ai-usage).
 
 ## Plans and trial
@@ -26,6 +36,7 @@
 ## Public pages
 
 - [Home](https://www.usesturdy.online/)
+- [About Sturdy](https://www.usesturdy.online/about)
 - [Product](https://www.usesturdy.online/product)
 - [Pricing](https://www.usesturdy.online/pricing)
 - [Security](https://www.usesturdy.online/security)

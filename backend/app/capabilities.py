@@ -1,7 +1,7 @@
 from collections import defaultdict, deque
 from typing import Any, Iterable
 
-from worker.runner import AI_NODE_TYPES, HTTP_NODE_TYPES, NODE_CONTRACTS, NODE_HANDLERS, validate_node_config
+from worker.runner import AI_NODE_TYPES, DATA_MAPPING_FIELDS, HTTP_NODE_TYPES, NODE_CONTRACTS, NODE_HANDLERS, NODE_OUTPUT_DESCRIPTIONS, has_node_input_mappings, validate_node_config
 
 
 def _port_metadata(ports: Iterable[Any]) -> dict[str, dict[str, Any]]:
@@ -52,7 +52,7 @@ def validate_workflow_graph(
             validate_node_config(node_type, config, require_required=require_config)
         else:
             _validate_custom_config(node_type, config, contract, require_config)
-        nodes_by_id[node_id] = {"id": node_id, "type": node_type, "contract": contract}
+        nodes_by_id[node_id] = {"id": node_id, "type": node_type, "contract": contract, "config": config}
 
     if len(edge_list) > 500:
         raise ValueError("Workflows may contain no more than 500 connections.")
@@ -114,6 +114,10 @@ def validate_workflow_graph(
                 ready.append(target)
     if visited != len(nodes_by_id):
         raise ValueError("Workflow connections contain a cycle.")
+
+    for node_id, node in nodes_by_id.items():
+        if has_node_input_mappings(node["type"], node["config"]) and len(incoming[node_id]) != 1:
+            raise ValueError("A mapped input reference requires one connected previous step.")
 
     if not require_complete:
         return
@@ -227,6 +231,12 @@ def build_node_capabilities(
             "required_fields": [field for field in contract["required_fields"] if field != "connection_record_id"],
             "connection_required": "connection_record_id" in contract["config_schema"],
             "ai_config_fields": list(contract["ai_config_fields"]),
+            "data_mapping_fields": sorted(DATA_MAPPING_FIELDS.get(node_type, set())),
+            "supports_dynamic_data_mapping": bool(DATA_MAPPING_FIELDS.get(node_type)),
+            "output_data_description": NODE_OUTPUT_DESCRIPTIONS.get(
+                node_type,
+                "A provider-defined JSON response; its field names are not declared by Sturdy, so do not assume an output path.",
+            ),
             "config_schema": {
                 key: dict(field)
                 for key, field in contract["config_schema"].items()
@@ -239,7 +249,7 @@ def build_node_capabilities(
         })
 
     return {
-        "manifest_version": "node-contracts-v1",
+        "manifest_version": "node-contracts-v3",
         "catalog_available": catalog_available,
         "nodes": nodes,
     }

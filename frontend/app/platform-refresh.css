@@ -497,6 +497,13 @@ body {
 .app-frame-editor .node-app-connect-heading span { color: #52627c; font-size: 10px; font-weight: 650; }
 .app-frame-editor .node-app-connect-note > p { margin: 0; color: #697991; font-size: 9px; line-height: 1.5; }
 .app-frame-editor .node-app-connect-note .node-field { display: grid; gap: 5px; }
+.app-frame-editor .node-mapping-panel { display: grid; gap: 8px; margin: 13px 0; padding: 11px; border: 1px solid #d5e0f1; border-radius: 10px; background: #f7f9fd; }
+.app-frame-editor .node-mapping-panel h3 { margin: 0; color: #304466; font-size: 10px; font-weight: 700; }
+.app-frame-editor .node-mapping-panel > p { margin: 0; color: #697991; font-size: 9px; line-height: 1.5; }
+.app-frame-editor .node-mapping-panel .node-field { margin-top: 3px; }
+.app-frame-editor .node-mapping-panel .node-mapping-help code, .app-frame-editor .node-mapping-reference { color: #244bc4; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.app-frame-editor .node-mapping-reference { overflow-wrap: anywhere; padding: 7px; border: 1px solid #dce4f1; border-radius: 7px; background: #fff; font-size: 9px; }
+.app-frame-editor .node-mapping-panel > button { justify-self: start; }
 .app-frame-editor .node-connect-action { justify-content: center; }
 .app-frame-editor .node-manage-integrations { color: #244bc4; font-size: 9px; font-weight: 650; text-align: center; text-decoration: none; }
 .app-frame-editor .node-manage-integrations:hover { text-decoration: underline; }
