@@ -1,0 +1,526 @@
+body {
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.sturdy-home .meadow-nav nav a,
+.sturdy-home .meadow-auth > a:first-child,
+.sturdy-home .meadow-auth .meadow-start,
+.sturdy-home .meadow-primary,
+.sturdy-home .meadow-tour {
+  font-size: 15px;
+}
+
+.sturdy-home .meadow-auth .meadow-start,
+.sturdy-home .meadow-primary {
+  min-height: 44px;
+}
+
+.sturdy-home .meadow-badge,
+.sturdy-home .use-cases-tag,
+.sturdy-home .case-category {
+  font-size: 13px;
+}
+
+.sturdy-home .meadow-copy > p:not(.meadow-badge) {
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.sturdy-home .meadow-copy > small {
+  color: rgb(255 255 255 / 88%);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.sturdy-home .use-cases-heading > p,
+.sturdy-home .platform-story-heading > p {
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.sturdy-home .case-copy p,
+.sturdy-home .platform-feature p,
+.sturdy-home .platform-preview-note p,
+.sturdy-home .use-cases-cta p {
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.sturdy-home .platform-preview-note > div > span {
+  font-size: 13px;
+}
+
+.sturdy-home .platform-preview-note > a {
+  font-size: 14px;
+}
+
+.sturdy-home .use-cases-button {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.sturdy-home > .site-footer .footer-brand p,
+.sturdy-home > .site-footer .footer-group a,
+.sturdy-home > .site-footer .footer-group > span {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.sturdy-home > .site-footer .footer-group h2 {
+  font-size: 15px;
+}
+
+.marketing-page .site-nav,
+.marketing-page .site-auth-links {
+  font-size: 15px;
+}
+
+.marketing-page .hero-note,
+.marketing-page .assurance-item p,
+.marketing-page .feature-list p,
+.marketing-page .platform-feature p,
+.marketing-page .site-footer .footer-brand p,
+.marketing-page .footer-group a,
+.marketing-page .footer-group > span {
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.marketing-page .site-footer .footer-group h2 {
+  font-size: 15px;
+}
+
+.marketing-page:not(.sturdy-home) .price-card > p:not(.section-label),
+.marketing-page:not(.sturdy-home) .price-card ul {
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.marketing-page:not(.sturdy-home) .price-card li,
+.marketing-page:not(.sturdy-home) .pricing-ai-feature p,
+.marketing-page:not(.sturdy-home) .price-card h2 span {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.legal-document p,
+.legal-document li {
+  font-size: 16px;
+  line-height: 1.75;
+}
+
+.legal-effective-date,
+.signup-consent {
+  font-size: 14px !important;
+}
+
+.auth-form label {
+  font-size: 15px;
+}
+
+.field-hint,
+.auth-trial {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.app-sidebar .nav-link {
+  font-size: 14px;
+}
+
+.app-sidebar .nav-caption {
+  font-size: 13px;
+}
+
+.workspace-switcher {
+  font-size: 14px;
+}
+
+.user-email {
+  font-size: 12px;
+}
+
+.app-topbar,
+.breadcrumb {
+  font-size: 14px;
+}
+
+.workspace-search-trigger,
+.topbar-account-trigger {
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.workspace-search-trigger kbd,
+.workspace-search-input-wrap kbd {
+  font-size: 11px;
+}
+
+.topbar-popover-heading strong,
+.topbar-notification-item strong {
+  font-size: 14px;
+}
+
+.topbar-popover-heading a,
+.topbar-account-panel > a,
+.topbar-account-panel > button {
+  font-size: 13px;
+}
+
+.topbar-notification-item small,
+.topbar-account-email {
+  font-size: 12px;
+}
+
+.topbar-empty-notifications {
+  font-size: 14px;
+}
+
+.workspace-search-input-wrap input {
+  font-size: 16px;
+}
+
+.workspace-search-results button strong {
+  font-size: 14px;
+}
+
+.workspace-search-results button small {
+  font-size: 13px;
+}
+
+.app-content .page-heading-row p:last-child {
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.app-frame .app-content :is(p, li, label, small) {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.app-frame .app-content :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  font-size: 16px;
+}
+
+.app-content .metric > span,
+.app-content .metric small,
+.app-content .section-heading p,
+.app-content .data-table th,
+.app-content .data-table td,
+.app-content .workflow-card > p,
+.app-content .workflow-card-meta,
+.app-content .empty-panel p,
+.app-content .loading-line,
+.app-content .execution-detail-loading,
+.app-content .provider-status-note,
+.app-content .provider-integration-select > span {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.app-content .status-pill {
+  font-size: 13px;
+}
+
+.app-frame .app-content :is(.button, button:not(.icon-button):not(.node-delete-button):not(.node-drag-handle):not(.add-node-point)) {
+  font-size: 14px;
+}
+
+.pricing-period-picker,
+.pricing-period-picker legend,
+.pricing-period-options label {
+  font-size: 14px;
+}
+
+.pricing-period-options label {
+  min-height: 44px;
+}
+
+.pricing-savings-badge {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.pricing-annual-total {
+  font-size: 14px !important;
+}
+
+.trial-interval-picker {
+  font-size: 14px;
+}
+
+.trial-interval-picker legend,
+.trial-interval-picker label,
+.trial-billing-disclosure p,
+.trial-status-card p {
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.trial-interval-picker label {
+  min-height: 44px;
+}
+
+.trial-interval-picker label.is-disabled {
+  color: #5f6f87;
+}
+
+.trial-plan-badge {
+  font-size: 12px;
+}
+
+.trial-plan-action {
+  font-size: 14px;
+}
+
+.settings-subnav button {
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.dashboard-template-meta,
+.dashboard-template-card h3,
+.dashboard-template-card > p,
+.template-setup-note,
+.template-use-button,
+.dashboard-app-chip strong,
+.dashboard-app-chip small,
+.dashboard-plan-strip > div span,
+.dashboard-plan-strip small,
+.dashboard-plan-strip > a {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.template-step,
+.template-preview-label {
+  font-size: 12px;
+}
+
+.workflows-ai-entry strong,
+.workflows-ai-entry-cta {
+  font-size: 14px;
+}
+
+.workflows-ai-entry small {
+  font-size: 13px;
+}
+
+.ai-composer-header {
+  min-height: 64px;
+}
+
+.ai-composer-back,
+.ai-composer-policy,
+.ai-composer-product {
+  font-size: 14px;
+}
+
+.ai-composer-intro .section-label,
+.ai-composer-form > label:first-child {
+  font-size: 15px;
+}
+
+.ai-composer-intro > p:last-child {
+  font-size: 16px;
+  line-height: 1.65;
+}
+
+.ai-composer-form textarea {
+  min-height: 180px;
+  font-size: 16px;
+  line-height: 1.65;
+}
+
+.ai-composer-result textarea {
+  min-height: 100px;
+  font-size: 16px;
+  line-height: 1.65;
+}
+
+.ai-composer-form-meta,
+.ai-composer-consent,
+.ai-composer-unavailable,
+.ai-composer-result,
+.ai-composer-result > label,
+.ai-composer-unsupported > a,
+.ai-composer-follow-up-limit,
+.ai-composer-assurance ul,
+.ai-composer-app-capabilities > p,
+.ai-composer-app-capabilities li,
+.ai-composer-app-capabilities li > small,
+.ai-composer-app-consent,
+.ai-composer-disclosure {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.ai-composer-form-meta,
+.ai-composer-disclosure,
+.ai-composer-app-capabilities li > small {
+  color: #5f6f87;
+}
+
+.ai-example-chips button {
+  min-height: 42px;
+  padding: 8px 11px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.ai-composer-prompt-usage {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid #dce4f1;
+  border-radius: 10px;
+  background: #f7f9ff;
+  color: #52627c;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.ai-composer-prompt-usage strong,
+.ai-composer-result > strong,
+.ai-composer-assurance h2,
+.ai-composer-app-capabilities h2 {
+  font-size: 16px;
+}
+
+.ai-composer-submit {
+  min-height: 48px;
+  font-size: 15px;
+}
+
+.ai-preview-node {
+  font-size: 14px;
+}
+
+.product-copilot-launcher {
+  min-height: 48px;
+  font-size: 14px;
+}
+
+.product-copilot-heading strong,
+.product-copilot-welcome,
+.product-copilot-state,
+.product-copilot-error,
+.product-copilot-answer > p {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.product-copilot-heading small,
+.product-copilot-sources > span:first-child,
+.product-copilot-source {
+  font-size: 12px;
+  color: #5f6f87;
+}
+
+.product-copilot-disclosure {
+  font-size: 14px;
+  line-height: 1.5;
+  color: #5f6f87;
+}
+
+.product-copilot-form-footer > a {
+  font-size: 13px;
+}
+
+.product-copilot-route,
+.product-copilot-form-footer > button {
+  min-height: 38px;
+  font-size: 13px;
+}
+
+.product-copilot-form textarea {
+  min-height: 90px;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.app-frame-editor .canvas-toolbar strong,
+.app-frame-editor .editor-node-copy strong {
+  font-size: 14px;
+}
+
+.app-frame-editor .canvas-toolbar > div > span,
+.app-frame-editor .canvas-fit-button,
+.app-frame-editor .editor-node-copy small,
+.app-frame-editor .editor-node-copy > span,
+.app-frame-editor .editor-node-copy .editor-node-connection-state,
+.app-frame-editor .node-select-button,
+.app-frame-editor .node-type-caption,
+.app-frame-editor .node-connection-help,
+.app-frame-editor .builder-hint,
+.app-frame-editor .catalog-item small,
+.app-frame-editor .version-row small {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.app-frame-editor .canvas-empty p,
+.app-frame-editor .run-connection-warning span,
+.app-frame-editor .run-connection-actions button,
+.app-frame-editor .sandbox-notice {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.app-frame-editor .node-field,
+.app-frame-editor .node-field label {
+  font-size: 14px;
+}
+
+.app-frame-editor .node-field input,
+.app-frame-editor .node-field textarea,
+.app-frame-editor .node-field select {
+  min-height: 42px;
+  font-size: 16px;
+}
+
+.app-frame-editor .builder-heading h2 {
+  font-size: 18px;
+}
+
+.app-frame-editor .editor-actions .button {
+  min-height: 40px;
+  font-size: 14px;
+}
+
+@media (max-width: 640px) {
+  .sturdy-home .use-case-card,
+  .sturdy-home .case-sales {
+    min-height: 330px;
+  }
+
+  .sturdy-home .use-cases-button {
+    min-height: 44px;
+  }
+
+  .ai-composer-header {
+    min-height: 0;
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+
+  .ai-composer-back,
+  .ai-composer-policy {
+    font-size: 13px;
+  }
+
+  .ai-composer-product {
+    display: none;
+  }
+
+  .settings-subnav button {
+    min-height: 40px;
+    font-size: 14px;
+  }
+
+  .app-frame-editor .editor-actions .button {
+    min-height: 42px;
+    font-size: 13px;
+  }
+}
