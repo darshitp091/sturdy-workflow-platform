@@ -12,7 +12,8 @@
     "test:paddle-checkout": "node --test scripts/test_paddle_default_checkout.mjs",
     "test:brand": "node --test scripts/test_brand_identity.mjs",
     "test:seo": "node --test scripts/test_seo.mjs",
-    "test:readability": "node --test scripts/test_readability.mjs"
+    "test:readability": "node --test scripts/test_readability.mjs",
+    "test:workspace-layout": "node --test scripts/test_workspace_layout.mjs"
   },
   "dependencies": {
     "@nangohq/frontend": "^0.72.8",
