@@ -610,10 +610,10 @@ export default function SettingsPage() {
         {billingLoading && <p className="billing-muted">Loading plan and usage…</p>}
         {!billingLoading && billingStatus && <>
           <div className="billing-status-grid">
-            <div className="settings-value"><span>Current plan</span><strong>{billingStatus.plan}</strong></div>
-            <div className="settings-value"><span>Trial ends</span><strong>{trialEnd}</strong></div>
-            <div className="settings-value"><span>Executions this month</span><strong>{billingStatus.usage.executions_started.toLocaleString()}</strong></div>
-            <div className="settings-value"><span>Monthly execution cap</span><strong>{billingStatus.usage_limit_pending ? "Pending approval" : billingStatus.usage.execution_limit?.toLocaleString()}</strong></div>
+            <div className="settings-value workspace-stat-card"><span>Current plan</span><strong>{billingStatus.plan}</strong></div>
+            <div className="settings-value workspace-stat-card"><span>Trial ends</span><strong>{trialEnd}</strong></div>
+            <div className="settings-value workspace-stat-card"><span>Executions this month</span><strong>{billingStatus.usage.executions_started.toLocaleString()}</strong></div>
+            <div className="settings-value workspace-stat-card"><span>Monthly execution cap</span><strong>{billingStatus.usage_limit_pending ? "Pending approval" : billingStatus.usage.execution_limit?.toLocaleString()}</strong></div>
           </div>
           {billingStatus.subscription && <p className="billing-muted">Subscription status: <strong>{billingStatus.subscription.status}</strong>{billingStatus.subscription.billing_interval ? ` · Billed ${billingStatus.subscription.billing_interval}` : ""}{billingStatus.subscription.current_period_end ? ` · Renews or ends ${new Date(billingStatus.subscription.current_period_end).toLocaleDateString()}` : ""}{scheduledCancelDate ? ` · Cancellation scheduled ${scheduledCancelDate}` : ""}</p>}
           {billingStatus.latest_refund_status === "pending_approval" || billingStatus.latest_refund_status === "requested" ? <p className="billing-pending-note">Your payment provider is reviewing the refund request. Access is paused only if approved; if rejected, cancellation still stops the next renewal.</p> : null}
@@ -659,7 +659,7 @@ export default function SettingsPage() {
         </div>}
         {billingStatus && billingStatus.can_manage && (!currentSubscription || currentSubscription.status === "canceled") && !billingStatus.annual_billing_available && <p className="billing-muted">Yearly billing is unavailable until annual pricing is configured.</p>}
         {billingStatus && !billingStatus.can_manage && <p className="billing-muted">Only your workspace owner or admin can start, change, or cancel the subscription.</p>}
-        {billingStatus?.checkout_environment === "live" && billingStatus.live_checkout_enabled && <p className="billing-live-gate">Live checkout is enabled. Completing it can create a real subscription and charge; review the final amount and terms carefully.</p>}
+        {billingStatus?.checkout_environment === "live" && billingStatus.live_checkout_enabled && <p className="billing-live-gate"><span className="billing-live-gate-icon" aria-hidden="true">⚠</span><span>Live checkout is enabled. Completing it can create a real subscription and charge; review the final amount and terms carefully.</span></p>}
       </article>
       </section>
     </div>

@@ -60,6 +60,9 @@ jobs:
       - name: Test interface readability safeguards
         run: npm run test:readability
         working-directory: frontend
+      - name: Test workspace layout consistency
+        run: npm run test:workspace-layout
+        working-directory: frontend
       - name: Build
         run: npm run build
         working-directory: frontend

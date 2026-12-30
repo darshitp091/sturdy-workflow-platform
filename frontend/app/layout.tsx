@@ -7,6 +7,7 @@ import "./workspace-refresh.css";
 import "./policy.css";
 import "./legal.css";
 import "./readability.css";
+import "./workspace-layout.css";
 
 import { SITE_DESCRIPTION, SITE_NAME, SITE_ORIGIN } from "@/lib/seo";
 
