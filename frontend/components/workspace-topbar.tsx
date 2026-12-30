@@ -84,7 +84,6 @@ export function WorkspaceTopbar({ activeLabel, accessToken, email, onSignOut }: 
   return <>
     <header className="app-topbar">
       <div className="breadcrumb"><span>Sturdy</span><span aria-hidden="true">/</span><strong>{activeLabel}</strong></div>
-      <div className="topbar-status"><span className="signal-dot" /> Preview</div>
       <div className="topbar-tools">
         <button className="workspace-search-trigger" type="button" onClick={() => setSearchOpen(true)} aria-label="Search workspace">
           <span aria-hidden="true">⌕</span><span className="workspace-search-label">Search pages and workflows</span><kbd>Ctrl K</kbd>
