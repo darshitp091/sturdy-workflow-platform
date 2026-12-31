@@ -95,12 +95,12 @@
 .meadow-primary:hover { background: #25252b; transform: translateY(-1px); }
 .meadow-tour { color: white; font-size: 12px; }
 .meadow-tour span { margin-right: 5px; font-size: 11px; }
-.meadow-copy > small { display: block; margin-top: 12px; color: rgb(255 255 255 / 67%); font-size: 10px; }
+.meadow-copy > small { display: block; max-width: 720px; margin: 16px auto 0; padding-inline: 8px; color: rgb(255 255 255 / 67%); font-size: 10px; }
 
 .meadow-dashboard {
   position: absolute;
   z-index: 2;
-  top: 492px;
+  top: 524px;
   left: 50%;
   width: min(1040px, calc(100% - 120px));
   transform: translateX(-50%);
@@ -301,7 +301,7 @@
   .sturdy-home .meadow-hero { min-height: 900px; }
   .meadow-nav { width: calc(100% - 36px); }
   .meadow-nav nav { gap: 19px; margin-right: 22px; }
-  .meadow-dashboard { top: 470px; width: calc(100% - 44px); }
+  .meadow-dashboard { top: 488px; width: calc(100% - 44px); }
   .dashboard-mock { min-height: 390px; grid-template-columns: 145px minmax(0, 1fr); }
   .dash-edit-area { grid-template-columns: minmax(0, 1fr); }
   .dash-properties { display: none; }
@@ -325,7 +325,7 @@
   .meadow-copy > p:not(.meadow-badge) { max-width: 360px; font-size: 13px; }
   .meadow-actions { flex-direction: column; gap: 11px; }
   .meadow-primary { width: min(100%, 290px); justify-content: center; }
-  .meadow-dashboard { top: 449px; width: calc(100% - 28px); }
+  .meadow-dashboard { top: 500px; width: calc(100% - 28px); }
   .dashboard-mock { min-height: 326px; grid-template-columns: 1fr; border-radius: 7px 7px 0 0; }
   .dash-sidebar { display: none; }
   .dash-topbar { height: 36px; padding-inline: 9px; }
@@ -386,6 +386,8 @@
 }
 
 @media (max-width: 390px) {
+  .sturdy-home .meadow-hero { min-height: 860px; }
+  .meadow-dashboard { top: 520px; }
   .meadow-nav { width: calc(100% - 28px); }
   .sturdy-home .meadow-nav .brand-lockup { font-size: 17px; }
   .team-strip { gap: 8px; font-size: 8px; }

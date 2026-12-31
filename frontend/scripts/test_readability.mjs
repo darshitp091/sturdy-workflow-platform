@@ -59,3 +59,20 @@ test("public pricing, policy, and signup copy meet readable sizes", async () => 
   assertMinimumFontSize(styles, ".pricing-savings-badge", 12);
   assertMinimumFontSize(styles, ".trial-billing-disclosure p", 14);
 });
+
+test("homepage trial disclosure has clear space before the workflow preview", async () => {
+  const styles = await readFrontend("app/home-experience.css");
+  const dashboardTops = [...styles.matchAll(/\.meadow-dashboard\s*\{[^}]*top:\s*(\d+)px;/gs)].map(([, top]) => Number(top));
+
+  assert.match(styles, /\.meadow-copy > small\s*\{[^}]*margin:\s*16px auto 0;/s);
+  assert.deepEqual(dashboardTops, [524, 488, 500, 520]);
+  assert.match(styles, /@media \(max-width: 390px\)\s*\{\s*\.sturdy-home \.meadow-hero\s*\{\s*min-height:\s*860px;/s);
+});
+
+test("the page scrollbar is visually hidden without disabling root scrolling", async () => {
+  const styles = await readFrontend("app/sturdy.css");
+
+  assert.match(styles, /html\s*\{[^}]*scrollbar-width:\s*none;/s);
+  assert.match(styles, /html::-webkit-scrollbar\s*\{[^}]*display:\s*none;/s);
+  assert.doesNotMatch(styles, /(?:html|body)\s*\{[^}]*overflow(?:-y)?\s*:\s*hidden/s);
+});
