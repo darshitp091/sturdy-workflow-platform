@@ -57,6 +57,9 @@ jobs:
       - name: Test SEO routes and metadata
         run: npm run test:seo
         working-directory: frontend
+      - name: Test analytics wiring and privacy safeguards
+        run: npm run test:analytics
+        working-directory: frontend
       - name: Test interface readability safeguards
         run: npm run test:readability
         working-directory: frontend

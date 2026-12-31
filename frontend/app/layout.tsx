@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { GoogleTagManager } from "@next/third-parties/google";
+
 import "./sturdy.css";
 import "./visual-refresh.css";
 import "./home-experience.css";
@@ -11,6 +13,7 @@ import "./readability.css";
 import "./workspace-layout.css";
 
 import { SITE_DESCRIPTION, SITE_NAME, SITE_ORIGIN } from "@/lib/seo";
+import { SiteAnalytics } from "@/components/site-analytics";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_ORIGIN),
@@ -50,9 +53,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
+      <GoogleTagManager gtmId="GTM-N2H37GSP" />
       <body>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} />
         {children}
+        <SiteAnalytics />
       </body>
     </html>
   );
