@@ -38,7 +38,7 @@ Use the checked-in environment templates as a starting point and supply only loc
 
 1. Install Node.js 22, Python 3.12, the Supabase CLI, and Docker.
 2. From the repository root, start the isolated Supabase stack with `supabase start`; read its generated local values with `supabase status`.
-3. Copy `backend/.env.example` to `backend/.env` and `frontend/.env.example` to `frontend/.env.local`, then configure the local Supabase URL and public key. Keep server secrets in the backend only.
+3. Copy `backend/.env.example` to `backend/.env` and `frontend/.env.example` to `frontend/.env.local`, then configure the local Supabase URL and public key. Set `SUPABASE_SECRET_KEY` in `backend/.env` to the local secret/service-role key shown by `supabase status`; keep it in the backend environment only.
 4. Follow the worker-specific guidance in [`docs/cloud-worker-setup.md`](docs/cloud-worker-setup.md) only if you are setting up an execution worker; it describes cloud infrastructure and is not required for frontend checks.
 
 For focused checks:
