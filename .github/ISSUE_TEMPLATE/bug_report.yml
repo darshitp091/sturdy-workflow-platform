@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a reproducible problem in Sturdy.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Do not include passwords, API keys, access tokens, customer data, private URLs, or unredacted logs.
+        For security vulnerabilities, use the private reporting link instead of this form.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe the problem and where you saw it.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest safe sequence that reproduces the issue.
+      placeholder: "1. Open … 2. Select … 3. Observe …"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser, OS, and app version
+      description: Include only non-sensitive environment details.
+    validations:
+      required: false
