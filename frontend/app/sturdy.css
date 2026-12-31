@@ -39,6 +39,8 @@
 
 * { box-sizing: border-box; }
 html, body { min-height: 100%; margin: 0; }
+html { scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
 body { background: var(--page); color: var(--ink); font-family: "Segoe UI", ui-sans-serif, system-ui, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
 button, input { font: inherit; }
