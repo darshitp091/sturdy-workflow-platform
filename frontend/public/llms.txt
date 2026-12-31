@@ -6,6 +6,7 @@
 
 - The product and website name is **Sturdy**. Its canonical website is https://www.usesturdy.online/; the hostname is not the product name.
 - Read [About Sturdy](https://www.usesturdy.online/about) and the [product overview](https://www.usesturdy.online/product) for factual product information.
+- The [Sturdy blog](https://www.usesturdy.online/blog) publishes sourced workflow-automation guides and explains current product limits.
 
 ## Product
 
@@ -44,3 +45,9 @@
 - [Privacy Policy](https://www.usesturdy.online/privacy)
 - [Refund and Cancellation Policy](https://www.usesturdy.online/refunds)
 - [AI use and copyright notice](https://www.usesturdy.online/ai-usage)
+
+## Articles
+
+- [Workflow automation tools for 2027: a practical shortlist](https://www.usesturdy.online/blog/workflow-automation-tools-2027)
+- [Sturdy vs Zapier, Make, and n8n: a practical comparison](https://www.usesturdy.online/blog/sturdy-vs-zapier-make-n8n)
+- [A small-team lead handoff with Google Sheets and Slack](https://www.usesturdy.online/blog/small-team-lead-handoff-with-sheets-and-slack)
