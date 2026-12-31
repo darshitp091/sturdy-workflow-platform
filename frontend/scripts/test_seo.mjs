@@ -14,6 +14,8 @@ test("SEO config lists only published canonical public routes", async () => {
   assert.match(config.description, /Sturdy is a workflow automation platform/);
   assert.deepEqual(config.indexablePaths, [
     "/",
+    "/login",
+    "/signup",
     "/about",
     "/product",
     "/pricing",
@@ -22,6 +24,7 @@ test("SEO config lists only published canonical public routes", async () => {
     "/privacy",
     "/refunds",
     "/ai-usage",
+    "/blog",
   ]);
 
   for (const path of config.indexablePaths) {
@@ -48,8 +51,6 @@ test("robots and sitemap use the canonical host and public route config", async 
 
 test("account, checkout, and workspace routes stay out of search indexes", async () => {
   const noIndexFiles = [
-    "app/login/page.tsx",
-    "app/signup/page.tsx",
     "app/reset-password/page.tsx",
     "app/update-password/layout.tsx",
     "app/trial/page.tsx",
@@ -64,8 +65,76 @@ test("account, checkout, and workspace routes stay out of search indexes", async
   }
 
   const { indexablePaths } = JSON.parse(await readFrontend("lib/seo-config.json"));
-  for (const path of ["/login", "/signup", "/reset-password", "/update-password", "/trial", "/checkout", "/dashboard"]) {
+  for (const path of ["/reset-password", "/update-password", "/trial", "/checkout", "/dashboard"]) {
     assert.ok(!indexablePaths.includes(path), `${path} must not appear in the sitemap`);
+  }
+});
+
+test("public auth entry pages have canonical indexable metadata", async () => {
+  const [login, signup] = await Promise.all([
+    readFrontend("app/login/page.tsx"),
+    readFrontend("app/signup/page.tsx"),
+  ]);
+
+  assert.ok(login.includes("publicPageMetadata("));
+  assert.ok(login.includes('"Sign in to Sturdy"'));
+  assert.ok(login.includes('"/login"'));
+  assert.ok(signup.includes("publicPageMetadata("));
+  assert.ok(signup.includes('"Create a Sturdy workspace"'));
+  assert.ok(signup.includes('"/signup"'));
+  assert.ok(!login.includes("index: false"));
+  assert.ok(!signup.includes("index: false"));
+});
+
+test("About and public policy pages remain indexable", async () => {
+  const paths = ["/about", "/terms", "/privacy", "/refunds"];
+  const config = JSON.parse(await readFrontend("lib/seo-config.json"));
+
+  for (const path of paths) {
+    assert.ok(config.indexablePaths.includes(path), `${path} must be listed in the sitemap`);
+    const source = await readFrontend(`app${path}/page.tsx`);
+    assert.ok(!source.includes("index: false"), `${path} must not disable indexing`);
+  }
+});
+
+test("blog articles are useful, sourced, canonical, and included in the sitemap", async () => {
+  const posts = JSON.parse(await readFrontend("lib/blog-posts.json"));
+  const slugs = posts.map((post) => post.slug);
+
+  assert.deepEqual(slugs, [
+    "workflow-automation-tools-2027",
+    "sturdy-vs-zapier-make-n8n",
+    "small-team-lead-handoff-with-sheets-and-slack",
+  ]);
+  assert.match(posts[0].title, /^Best .*Automation Tools for 2027\?/);
+
+  for (const post of posts) {
+    assert.ok(post.title && post.summary, `${post.slug} needs a title and summary`);
+    assert.match(post.publishedAt, /^2026-12-31$/);
+    assert.equal(post.updatedAt, post.publishedAt);
+    assert.ok(post.sections.length >= 4, `${post.slug} needs substantial article sections`);
+    assert.ok(post.references.length >= 2, `${post.slug} needs primary sources`);
+    assert.ok(post.references.every((reference) => /^https:\/\//.test(reference.url)));
+  }
+
+  const [index, article, sitemap, footer, llms] = await Promise.all([
+    readFrontend("app/blog/page.tsx"),
+    readFrontend("app/blog/[slug]/page.tsx"),
+    readFrontend("app/sitemap.ts"),
+    readFrontend("components/site-chrome.tsx"),
+    readFrontend("public/llms.txt"),
+  ]);
+
+  assert.ok(index.includes("BLOG_POSTS"));
+  assert.ok(article.includes("generateStaticParams"));
+  assert.ok(article.includes("publicPageMetadata"));
+  assert.ok(article.includes('"@type": "Article"'));
+  assert.ok(sitemap.includes("BLOG_POSTS"));
+  assert.ok(sitemap.includes("lastModified"));
+  assert.ok(footer.includes('href="/blog">Blog</Link>'));
+  assert.ok(llms.includes("https://www.usesturdy.online/blog"));
+  for (const slug of slugs) {
+    assert.ok(llms.includes(`https://www.usesturdy.online/blog/${slug}`));
   }
 });
 

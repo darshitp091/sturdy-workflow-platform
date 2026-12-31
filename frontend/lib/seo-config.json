@@ -4,6 +4,8 @@
   "description": "Sturdy is a workflow automation platform for teams, with visual workflow design, reviewable AI-assisted drafts for supported actions, step-level execution history, and version history.",
   "indexablePaths": [
     "/",
+    "/login",
+    "/signup",
     "/about",
     "/product",
     "/pricing",
@@ -11,6 +13,7 @@
     "/terms",
     "/privacy",
     "/refunds",
-    "/ai-usage"
+    "/ai-usage",
+    "/blog"
   ]
 }

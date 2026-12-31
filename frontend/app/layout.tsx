@@ -6,6 +6,7 @@ import "./platform-refresh.css";
 import "./workspace-refresh.css";
 import "./policy.css";
 import "./legal.css";
+import "./blog.css";
 import "./readability.css";
 import "./workspace-layout.css";
 

@@ -34,6 +34,7 @@ export function SiteHeader() {
         <Link href="/#use-cases">Use cases</Link>
         <Link href="/pricing">Pricing</Link>
         <Link href="/security">Security</Link>
+        <Link href="/blog">Blog</Link>
       </nav>
       <PublicAccountActions />
       <ProductCopilot surface="public" />
@@ -52,7 +53,7 @@ export function SiteFooter() {
       <div className="footer-columns">
         <section className="footer-group"><h2>Product</h2><Link href="/product">Product overview</Link><Link href="/pricing">Pricing</Link><Link href="/signup">Get started</Link></section>
         <section className="footer-group"><h2>Company</h2><Link href="/about">About Sturdy</Link><Link href="/security">Security</Link></section>
-        <section className="footer-group"><h2>Resources</h2><Link href="/product">How Sturdy works</Link><Link href="/login">Sign in</Link></section>
+        <section className="footer-group"><h2>Resources</h2><Link href="/product">How Sturdy works</Link><Link href="/blog">Blog</Link><Link href="/login">Sign in</Link></section>
         <section className="footer-group"><h2>Legal</h2><Link href="/terms">Terms of Service</Link><Link href="/privacy">Privacy Policy</Link><Link href="/refunds">Refund and Cancellation</Link><Link href="/ai-usage">AI use and copyright</Link></section>
       </div>
     </footer>

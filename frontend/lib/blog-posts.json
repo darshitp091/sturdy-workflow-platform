@@ -1,0 +1,210 @@
+[
+  {
+    "slug": "workflow-automation-tools-2027",
+    "title": "Best Workflow Automation Tools for 2027? A Practical Shortlist by Use Case",
+    "summary": "A people-first way to compare app-connected automation, visual scenarios, node-based platforms, and Sturdy without relying on inflated connector counts.",
+    "category": "Automation guide",
+    "publishedAt": "2026-12-31",
+    "updatedAt": "2026-12-31",
+    "reviewNote": "Feature descriptions were checked against the linked official documentation and Sturdy's public product overview on December 31, 2026. Plans, limits, and capabilities can change; verify them before choosing a service.",
+    "sections": [
+      {
+        "heading": "There is no single best automation platform for every team",
+        "paragraphs": [
+          "A platform can look impressive in a directory and still be a poor fit for the one event, account permission, or recovery path your process needs. For a useful 2027 shortlist, start with the work: what starts the automation, which records it reads or changes, who owns failures, and how the team will notice a duplicate or incomplete result.",
+          "This is a decision guide, not a hands-on benchmark or a ranking. The descriptions below summarize the vendors' published documentation and Sturdy's current public product contract. Feature names, plan availability, and pricing change; confirm the details with each vendor before purchasing."
+        ]
+      },
+      {
+        "heading": "Compare the workflow model, not just the app count",
+        "paragraphs": [
+          "A connector count does not tell you whether the exact trigger and action you need are available on your plan, whether fields can be mapped, or what happens when a provider times out. Use the table to make a shortlist, then verify the exact operation in the product you intend to use."
+        ],
+        "table": {
+          "headers": ["Platform", "Published workflow model", "Worth evaluating when", "Verify before committing"],
+          "rows": [
+            ["Zapier", "Zap workflows combine a trigger with one or more actions; Zapier documents an app directory and AI-assisted building options.", "You want a managed, app-connected flow and a guided setup experience.", "The exact trigger/action, plan limits, task accounting, field mapping, and recovery behavior."],
+            ["Make", "Scenarios are built from modules; Make documents mapping data between modules and scenario error/recovery features.", "You want to inspect how data moves through a visual scenario.", "Required modules, operation/credit usage, scheduling, and how incomplete runs are handled."],
+            ["n8n", "Workflows connect nodes; n8n documents cloud use and self-hosting options.", "You need node-level control or can take responsibility for operating a self-hosted instance.", "Hosting, backups, upgrades, security ownership, edition terms, and the nodes you need."],
+            ["Sturdy", "A visual workflow canvas, reviewable AI drafts for supported actions, version history, and execution details.", "You value review before saving/running and want workflow changes and runs traceable in one workspace.", "Starts are currently manual; app listings can be preview-only; branching, loops, arbitrary code, and native PostgreSQL are not supported."]
+          ]
+        }
+      },
+      {
+        "heading": "Five checks for a realistic shortlist",
+        "bullets": [
+          "Trigger: does the platform support the event you need today, or would a person have to start the flow? A manual run is not an event-driven automation.",
+          "Action contract: verify the exact operation, required fields, account scopes, and plan availability—not merely that the app name appears in a catalog.",
+          "Data flow: confirm which prior-step outputs can be mapped, how missing values fail, and whether sensitive fields are sent to another provider.",
+          "Failure handling: look for run history, clear step errors, retry rules, replay behavior, and a way to avoid duplicate writes after a partial failure.",
+          "Ownership and cost: identify who maintains credentials and infrastructure, how usage is counted, and what the team must monitor when an integration changes."
+        ]
+      },
+      {
+        "heading": "Pilot one reversible process before automating the business",
+        "paragraphs": [
+          "Choose a small, frequent task with a clear owner, such as preparing a lead record and notifying a team channel. Write down the input fields, expected output, and a failure path. Start with synthetic or low-risk data; inspect the run record and destination after each test. Keep a person responsible for reviewing any action that sends a customer message, changes an authoritative record, or moves money.",
+          "Before enabling recurring or event-driven runs, send the same test input twice and see how duplicates are handled. Do not assume a retry is harmless: a second attempt at a message or write may have a real side effect."
+        ]
+      },
+      {
+        "heading": "Where Sturdy fits today",
+        "paragraphs": [
+          "Sturdy is a workflow platform with a visual canvas, versions, execution history, and an AI workflow builder that returns a reviewable draft. The builder does not save or run that draft on its own. Supported provider actions include Gmail send email; Google Sheets append/read rows; Slack send message; Google Calendar create event; Notion create page; Airtable create record; Telegram and Discord send messages; Stripe create customer/payment link; and bounded Supabase REST operations. Availability still depends on the action's status, provider configuration, and a workspace connection.",
+          "Sturdy is not yet a substitute for every mature event-driven automation platform: currently runnable workflows use a manual start, and schedules, webhook starts, branching, loops, arbitrary code, and native PostgreSQL are not supported. If your process requires one of those capabilities, verify it in the product before choosing Sturdy."
+        ]
+      },
+      {
+        "heading": "A better 2027 buying question",
+        "paragraphs": [
+          "Instead of asking which platform is universally best, ask which one can run your exact process with the right permissions, understandable data mapping, and a recovery plan your team can own. A small, documented pilot will answer that more honestly than a feature-count leaderboard."
+        ]
+      }
+    ],
+    "references": [
+      { "label": "Zapier: Classic Zaps quick start guide", "url": "https://help.zapier.com/hc/en-us/articles/22234847450893-Classic-Zaps-quick-start-guide" },
+      { "label": "Make: Mapping", "url": "https://help.make.com/mapping" },
+      { "label": "n8n: Understand workflows", "url": "https://docs.n8n.io/workflows/" },
+      { "label": "n8n: Host n8n", "url": "https://docs.n8n.io/hosting/" },
+      { "label": "Sturdy: Product overview and current action limits", "url": "https://www.usesturdy.online/product" },
+      { "label": "Google Search Central: Creating helpful, reliable, people-first content", "url": "https://developers.google.com/search/docs/fundamentals/creating-helpful-content" }
+    ]
+  },
+  {
+    "slug": "sturdy-vs-zapier-make-n8n",
+    "title": "Sturdy vs Zapier, Make, and n8n: A Practical Comparison",
+    "summary": "Compare workflow starts, data mapping, operational control, and current limits to decide which automation approach fits a real team process.",
+    "category": "Platform comparison",
+    "publishedAt": "2026-12-31",
+    "updatedAt": "2026-12-31",
+    "reviewNote": "This comparison reflects linked official documentation and Sturdy's public product overview checked on December 31, 2026. It is not an independent benchmark, and vendor features can change.",
+    "sections": [
+      {
+        "heading": "A comparison should answer a workflow question",
+        "paragraphs": [
+          "Zapier, Make, n8n, and Sturdy share the broad goal of connecting steps, but their published models and operational responsibilities differ. This is a practical, source-linked comparison from Sturdy's perspective—not a claim that one vendor is objectively superior, and not a test of every plan or connector.",
+          "The most useful first question is concrete: what event starts your process, what data does it pass, and what happens if the final write succeeds but the run reports an error?"
+        ]
+      },
+      {
+        "heading": "At a glance",
+        "paragraphs": [
+          "Check the current documentation for your exact apps and plan. A shared product category does not mean the same trigger, field, or recovery behavior is available everywhere."
+        ],
+        "table": {
+          "headers": ["Platform", "Workflow shape", "Data and operations to inspect", "Operational question"],
+          "rows": [
+            ["Zapier", "A Zap uses a trigger and one or more actions; Zapier also documents AI-assisted workflow building.", "Confirm the exact app event and how values from earlier steps can be sent to later fields.", "What task limits, plan requirements, and retry behavior apply to this exact Zap?"],
+            ["Make", "A scenario is composed of modules, with documented data mapping between modules.", "Review module availability, mapped bundles, scenario scheduling, and error handling.", "Who monitors incomplete executions and decides whether a failed module is safe to rerun?"],
+            ["n8n", "A workflow is a collection of connected nodes; hosting can be cloud or self-managed.", "Check the required nodes, credential setup, execution behavior, and deployment option.", "Can your team safely own upgrades, backups, availability, and instance security if self-hosting?"],
+            ["Sturdy", "A visual canvas pairs supported actions with reviewable AI drafts, version history, and execution details.", "Only runnable actions execute; mapping is an explicit JSON Pointer from a directly connected previous node and only on allowlisted fields.", "Can a manual start and the current action set meet your use case without branches, loops, or custom code?"]
+          ]
+        }
+      },
+      {
+        "heading": "The key difference is often the operating model",
+        "paragraphs": [
+          "A trigger-driven app workflow can start when a provider event arrives; a manual workflow starts when a person asks it to run. Those are different products of work, not just different labels. Sturdy's currently runnable workflow starts are manual, so an automatic form-submission, schedule, or webhook-started flow should not be assumed to work there today.",
+          "Data mapping also deserves a close look. Sturdy accepts a narrow reference to an output of the directly connected previous step, and only for fields that the action schema permits. It does not evaluate arbitrary expressions or user-supplied code. This boundary is more constrained than a general-purpose transformation language, so inspect the target fields before building around it."
+        ]
+      },
+      {
+        "heading": "What Sturdy currently supports—and what it does not",
+        "paragraphs": [
+          "Sturdy's public action list covers specific operations such as Google Sheets row append/read and Slack channel messages, plus selected actions for Gmail, Calendar, Notion, Airtable, Telegram, Discord, Stripe, and Supabase REST. The catalog can show apps that are connectable or preview-only; only actions identified as runnable and configured for the workspace should be treated as executable.",
+          "The AI workflow builder creates a draft for review. Users decide separately whether to save or run it. The current product does not offer scheduled or webhook triggers, branching, loops, arbitrary code execution, native PostgreSQL queries, or unrestricted HTTP destinations. The product page is the source of truth for changes to this list."
+        ]
+      },
+      {
+        "heading": "Choose with a short proof-of-fit exercise",
+        "bullets": [
+          "Write down the trigger, two or three required fields, the exact destination action, and one failure case.",
+          "Build the smallest version using test data and least-privilege app credentials. Confirm the result in the destination rather than trusting a green status alone.",
+          "Repeat the test and inspect what a retry or replay would do before enabling an action that can send a message or change a record.",
+          "Compare the ongoing cost and maintenance work for the exact plan and deployment model, using current vendor pages rather than an old comparison table."
+        ]
+      },
+      {
+        "heading": "Bottom line",
+        "paragraphs": [
+          "Choose Zapier, Make, n8n, or Sturdy by matching the actual process to the platform's current trigger, action, mapping, recovery, and hosting model. If the required Sturdy trigger or action is marked preview-only, treat it as unavailable for production until that status changes."
+        ]
+      }
+    ],
+    "references": [
+      { "label": "Zapier: Classic Zaps quick start guide", "url": "https://help.zapier.com/hc/en-us/articles/22234847450893-Classic-Zaps-quick-start-guide" },
+      { "label": "Make: Mapping", "url": "https://help.make.com/mapping" },
+      { "label": "Make: Scenarios", "url": "https://help.make.com/scenarios" },
+      { "label": "n8n: Understand workflows", "url": "https://docs.n8n.io/workflows/" },
+      { "label": "n8n: Host n8n", "url": "https://docs.n8n.io/hosting/" },
+      { "label": "Sturdy: Product overview and current action limits", "url": "https://www.usesturdy.online/product" }
+    ]
+  },
+  {
+    "slug": "small-team-lead-handoff-with-sheets-and-slack",
+    "title": "A Small-Team Lead Handoff with Google Sheets and Slack",
+    "summary": "Plan a narrow, reviewable lead handoff with clear fields, least-privilege connections, and a safe test before relying on automation.",
+    "category": "Small-team playbook",
+    "publishedAt": "2026-12-31",
+    "updatedAt": "2026-12-31",
+    "reviewNote": "This playbook describes a manual-first design. Sturdy's currently runnable workflows do not start from a form event, schedule, or webhook; provider actions also depend on connection and availability status.",
+    "sections": [
+      {
+        "heading": "Start with a handoff, not a promise of full automation",
+        "paragraphs": [
+          "A small team can lose time copying the same lead details into a tracker and then telling the right person that the record is ready. A spreadsheet row plus a channel notification is a useful first workflow to plan because the outcome is easy to inspect. It should not be treated as a live intake pipeline until the start event and every action are actually supported.",
+          "In Sturdy today, the available workflow start is manual. A form-submission or webhook trigger is not currently a runnable start. The example below is therefore a manual-first handoff or a design checklist for another platform that already supports your inbound event—not an automatic form-to-Slack feature claim."
+        ]
+      },
+      {
+        "heading": "1. Define the smallest useful record",
+        "paragraphs": [
+          "Agree on a short field contract before opening an automation editor. For a basic lead handoff, a team might need a name, work email, company, source, owner, and received date. Collect only what the team needs to respond. Do not put credentials, payment details, private notes, or unrelated personal data into a shared spreadsheet or notification channel.",
+          "Give the record a stable identifier if the source system provides one. A name is not a reliable duplicate key: two people can share it, and spelling can change. Decide how the team will spot and resolve a duplicate before allowing a failed or uncertain run to be repeated."
+        ],
+        "bullets": [
+          "Write the expected column names and data types in the sheet header.",
+          "Choose the specific Slack channel and confirm who can see it.",
+          "Name an owner who will review failures and ambiguous records."
+        ]
+      },
+      {
+        "heading": "2. Connect only the accounts the flow needs",
+        "paragraphs": [
+          "Use a dedicated Google account or workspace connection with access limited to the destination spreadsheet where possible. Give the Slack connection access only to the intended workspace and channel. Confirm the action label and configuration in the editor: an app being listed as connectable does not mean every action is ready to run.",
+          "For Sturdy, the relevant provider operations are Google Sheets append row and Slack send channel message. Their execution still depends on backend/provider configuration and an authorized workspace connection. Review the current product action status before relying on them."
+        ]
+      },
+      {
+        "heading": "3. Map fields deliberately and test with synthetic data",
+        "paragraphs": [
+          "Build the smallest flow first: a manual start, a data-shaping step if needed, and a Google Sheets append action. Add the Slack notification only after the row is correct. If an action field supports mapping, reference only a field that the directly connected previous step actually returns; a label such as `email` is not guaranteed to exist just because it sounds plausible. Sturdy uses explicit JSON Pointer references on allowlisted fields rather than arbitrary expressions.",
+          "Use a clearly fake record such as `Sample Lead 001` and a test channel or sheet. Check the exact cell values and message, then inspect the execution details. The Google Sheets API's append operation adds values after the table in the chosen range, so verify the range and header arrangement before testing."
+        ]
+      },
+      {
+        "heading": "4. Treat retries and replay as possible duplicate writes",
+        "paragraphs": [
+          "A timeout does not always prove that a destination rejected a request; it may have completed the write while the response was lost. Before retrying, inspect the sheet and channel for the record. Step-level replay can repeat an external action, so do not replay a message or append blindly. Keep a clear run record and use any idempotency or deduplication mechanism the destination action actually supports; do not assume one exists.",
+          "During the pilot, have a person review each handoff and record which failures were confusing. Only move to unattended operation after you can explain the success, duplicate, permission-error, and provider-outage paths."
+        ]
+      },
+      {
+        "heading": "A practical readiness checklist",
+        "bullets": [
+          "The start method is available and understood; with Sturdy, the current start is manual.",
+          "The exact Sheets and Slack actions are marked runnable and have working, least-privilege connections.",
+          "The fields and destination are reviewed with synthetic test data before real lead records are used.",
+          "A named teammate checks the destination before retrying an uncertain append or message.",
+          "The team knows how to pause the process and complete a handoff manually if a provider is unavailable."
+        ]
+      }
+    ],
+    "references": [
+      { "label": "Google Sheets API: Append values", "url": "https://developers.google.com/sheets/api/reference/rest/v4/spreadsheets.values/append" },
+      { "label": "Slack API: chat.postMessage", "url": "https://api.slack.com/methods/chat.postMessage" },
+      { "label": "Sturdy: Product overview and current action limits", "url": "https://www.usesturdy.online/product" },
+      { "label": "Sturdy: Security overview", "url": "https://www.usesturdy.online/security" }
+    ]
+  }
+]
