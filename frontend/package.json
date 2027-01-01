@@ -14,7 +14,8 @@
     "test:seo": "node --test scripts/test_seo.mjs",
     "test:analytics": "node --test scripts/test_analytics.mjs",
     "test:readability": "node --test scripts/test_readability.mjs",
-    "test:workspace-layout": "node --test scripts/test_workspace_layout.mjs"
+    "test:workspace-layout": "node --test scripts/test_workspace_layout.mjs",
+    "test:ai-builder": "node --test scripts/test_ai_builder_capabilities.mjs"
   },
   "dependencies": {
     "@nangohq/frontend": "^0.72.10",
