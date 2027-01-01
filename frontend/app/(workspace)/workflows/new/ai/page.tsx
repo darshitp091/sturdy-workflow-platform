@@ -28,9 +28,9 @@ export default function AIWorkflowComposerPage() {
   const [requestPhase, setRequestPhase] = useState<"idle" | "drafting" | "opening">("idle");
   const [error, setError] = useState("");
   const examples = [
-    'Keep only records whose status is "Ready for review".',
-    "Sort records by created date and keep the 10 newest.",
-    'Rename the "email" field to "contact_email".',
+    'When I run this workflow, set the value to "Ready for review".',
+    'Create a manual workflow that sets the value to "Follow up today".',
+    'When I run this workflow, set the value to "New request received".',
   ];
   const clarificationHistory = clarificationAnswers.map((answer, index) => `Answer ${index + 1}: ${answer}`).join("\n");
   const clarificationPromptPrefix = `${prompt.trim()}${clarificationHistory ? `\n\nClarifications so far:\n${clarificationHistory}` : ""}\n\nAdditional details: `;
