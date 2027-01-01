@@ -66,6 +66,9 @@ jobs:
       - name: Test workspace layout consistency
         run: npm run test:workspace-layout
         working-directory: frontend
+      - name: Test AI builder presentation
+        run: npm run test:ai-builder
+        working-directory: frontend
       - name: Build
         run: npm run build
         working-directory: frontend

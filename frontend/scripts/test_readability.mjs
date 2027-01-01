@@ -31,8 +31,7 @@ test("AI builder prompts, guidance, and actions use readable text sizes", async 
     ".ai-composer-form textarea",
     ".ai-example-chips button",
     ".ai-composer-consent",
-    ".ai-composer-app-capabilities li > small",
-    ".ai-composer-disclosure",
+    ".ai-composer-examples > span",
   ]) {
     assertMinimumFontSize(styles, selector, 14);
   }

@@ -346,25 +346,18 @@ body {
 .ai-composer-result > label,
 .ai-composer-unsupported > a,
 .ai-composer-follow-up-limit,
-.ai-composer-assurance ul,
-.ai-composer-app-capabilities > p,
-.ai-composer-app-capabilities li,
-.ai-composer-app-capabilities li > small,
-.ai-composer-app-consent,
-.ai-composer-disclosure {
+.ai-composer-examples > span {
   font-size: 14px;
   line-height: 1.6;
 }
 
-.ai-composer-form-meta,
-.ai-composer-disclosure,
-.ai-composer-app-capabilities li > small {
+.ai-composer-form-meta {
   color: #5f6f87;
 }
 
 .ai-example-chips button {
-  min-height: 42px;
-  padding: 8px 11px;
+  min-height: 56px;
+  padding: 9px 11px;
   font-size: 14px;
   line-height: 1.4;
 }
@@ -382,19 +375,13 @@ body {
 }
 
 .ai-composer-prompt-usage strong,
-.ai-composer-result > strong,
-.ai-composer-assurance h2,
-.ai-composer-app-capabilities h2 {
+.ai-composer-result > strong {
   font-size: 16px;
 }
 
 .ai-composer-submit {
   min-height: 48px;
   font-size: 15px;
-}
-
-.ai-preview-node {
-  font-size: 14px;
 }
 
 .product-copilot-launcher {

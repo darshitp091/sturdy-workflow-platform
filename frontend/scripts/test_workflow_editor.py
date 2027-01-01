@@ -1039,15 +1039,13 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.goto(f"{base_url.rstrip('/')}/dashboard", wait_until="domcontentloaded", timeout=60000)
         page.get_by_role("heading", name="Your automations, at a glance.").wait_for()
         page.get_by_role("link", name=re.compile("Build with AI")).click()
-        page.get_by_role("heading", name="What should your workflow take care of?").wait_for()
-        page.get_by_role("heading", name="Steps available to draft").wait_for()
-        page.get_by_text("Edit Fields", exact=True).wait_for()
+        page.get_by_role("heading", name="What would you like to automate?").wait_for()
         page.get_by_role("button", name=re.compile('set the value to "Ready for review"')).wait_for()
         assert page.get_by_role("button", name=re.compile("Summarize customer notes")).count() == 0, "AI examples must not promise transformations that Sturdy cannot run."
         page.get_by_text("We couldn’t check AI availability.", exact=True).wait_for()
         page.get_by_role("button", name="Check again").click()
         page.get_by_text("AI drafting isn’t available right now.", exact=True).wait_for()
-        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("Prepare a clean lead handoff")
+        page.get_by_role("textbox", name="Describe what you want to happen").fill("Prepare a clean lead handoff")
         page.get_by_role("checkbox", name=re.compile("external AI service")).check()
         assert page.get_by_role("button", name=re.compile("Build workflow")).is_disabled(), "The composer must respect the disabled server-side AI gate."
         page.get_by_text("AI drafting isn’t available right now.", exact=True).wait_for()
@@ -1061,7 +1059,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         ai_shell_posts = workflow_creation_requests
         executions_before_ai = execution_requests
         page.goto(f"{base_url.rstrip('/')}/workflows/new/ai", wait_until="domcontentloaded", timeout=60000)
-        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("When I run this workflow, set these two fixed values: Review and Follow-up.")
+        page.get_by_role("textbox", name="Describe what you want to happen").fill("When I run this workflow, set these two fixed values: Review and Follow-up.")
         page.get_by_role("checkbox", name=re.compile("external AI service")).check()
         page.get_by_role("button", name=re.compile("Build workflow")).click()
         page.get_by_text("AI drafting is temporarily unavailable. Please try again later.", exact=True).wait_for(timeout=10000)
@@ -1070,7 +1068,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         page.get_by_text("I can’t add that requested step because it isn’t available yet.", exact=True).wait_for(timeout=10000)
         assert page.get_by_text("No workflow was created", exact=True).is_visible()
         assert workflow_creation_requests == ai_shell_posts and ai_workflow is None, "An unsupported request must not create a partial workflow."
-        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("When I run this workflow, set two fixed values: Review and Follow-up.")
+        page.get_by_role("textbox", name="Describe what you want to happen").fill("When I run this workflow, set two fixed values: Review and Follow-up.")
         page.get_by_role("button", name=re.compile("Build workflow")).click()
         page.get_by_role("textbox", name="Workflow name").wait_for()
         page.locator(".editor-node-ai-building").wait_for(timeout=10000)
@@ -1095,7 +1093,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         ai_clarification_round = 0
         prompt_start = len(ai_draft_prompts)
         page.goto(f"{base_url.rstrip('/')}/workflows/new/ai", wait_until="domcontentloaded", timeout=60000)
-        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("When I run this workflow, set two fixed values.")
+        page.get_by_role("textbox", name="Describe what you want to happen").fill("When I run this workflow, set two fixed values.")
         page.get_by_role("checkbox", name=re.compile("external AI service")).check()
         page.get_by_role("button", name=re.compile("Build workflow")).click()
         page.get_by_text("What should the first value be?", exact=True).wait_for(timeout=10000)
@@ -1120,7 +1118,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         ai_multiround_clarification = True
         ai_clarification_round = 0
         page.goto(f"{base_url.rstrip('/')}/workflows/new/ai", wait_until="domcontentloaded", timeout=60000)
-        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("x" * 1980)
+        page.get_by_role("textbox", name="Describe what you want to happen").fill("x" * 1980)
         page.get_by_role("checkbox", name=re.compile("external AI service")).check()
         page.get_by_role("button", name=re.compile("Build workflow")).click()
         page.get_by_text("What should the first value be?", exact=True).wait_for(timeout=10000)
@@ -1131,7 +1129,7 @@ def run_browser_checks(base_url: str, supabase_url: str, api_origin: str) -> Non
         ai_defer_next = True
         ai_shell_posts = workflow_creation_requests
         page.goto(f"{base_url.rstrip('/')}/workflows/new/ai", wait_until="domcontentloaded", timeout=60000)
-        page.get_by_role("textbox", name="Describe the workflow you want to build").fill("Create another draft")
+        page.get_by_role("textbox", name="Describe what you want to happen").fill("Create another draft")
         page.get_by_role("checkbox", name=re.compile("external AI service")).check()
         page.get_by_role("button", name=re.compile("Build workflow")).click()
         page.get_by_role("button", name="Cancel draft").wait_for(timeout=10000)
